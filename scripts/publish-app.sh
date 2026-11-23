@@ -21,7 +21,8 @@ export VITE_LIFF_ID="${VITE_LIFF_ID:-$(gh variable get VITE_LIFF_ID -R rattana25
 export VITE_MOCK=0
 
 cd "$ROOT"
-npm run build --silent
+# Git Bash would turn /app/... into a Windows path when handing it to node: switch that off for the build only
+MSYS_NO_PATHCONV=1 MSYS2_ENV_CONV_EXCL="VITE_BASE" npm run build --silent
 
 git -C "$APP_CLONE" fetch -q origin main
 if [ ! -d "$WT/.git" ] && [ ! -f "$WT/.git" ]; then
