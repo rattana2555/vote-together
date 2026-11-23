@@ -43,6 +43,11 @@ fi
 git commit -q -m "$MSG
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
-git pull -q --rebase origin main
-git push -q origin HEAD:main
+# Shared repo: others push often, so rebase and retry a few times.
+for i in 1 2 3 4 5; do
+  git pull -q --rebase origin main
+  if git push -q origin HEAD:main; then break; fi
+  [ "$i" = 5 ] && { echo "push failed 5 times"; exit 1; }
+  sleep 5
+done
 echo "pushed $(git rev-parse --short HEAD) → https://rattanaphaiboon.github.io/app/$DEST/"
