@@ -1,15 +1,19 @@
 import { useEffect, useState } from 'react'
 
-// App routes are written as '/', '/login', ... and mapped onto the deploy base (e.g. /vote-together/).
+// The app is one index.html inside a shared GitHub Pages repo (rattanaphaiboon/app), which has no
+// SPA 404 fallback. So pages live in the query string: '/c/abc' ↔ <base>/?r=/c/abc, and a reload or
+// shared link always lands on index.html. Old path-style links (<base>/c/abc) are still read.
 const BASE = import.meta.env.BASE_URL.replace(/\/$/, '')
 const listeners = new Set()
 
-export const toUrl = (to) => `${BASE}${to}`
+export const toUrl = (to) => (to === '/' ? `${BASE}/` : `${BASE}/?r=${to}`)
 
 const currentPath = () => {
+  const r = new URLSearchParams(location.search).get('r')
+  if (r && r.startsWith('/')) return r.replace(/\/$/, '') || '/'
   const p = location.pathname
   const stripped = p.startsWith(BASE) ? p.slice(BASE.length) : p
-  return stripped.replace(/\/$/, '') || '/'
+  return stripped.replace(/\/(index\.html)?$/, '') || '/'
 }
 
 export function navigate(to, { replace = false } = {}) {

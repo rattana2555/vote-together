@@ -59,7 +59,10 @@ async function readLoginResult() {
   if (ENV.isMock) {
     const token = q.get('mock_id_token')
     const error = q.get('error')
-    if (token || error) history.replaceState({}, '', location.pathname)
+    if (token || error) {
+      ;['mock_id_token', 'error'].forEach((k) => q.delete(k))
+      history.replaceState({}, '', `${location.pathname}${q.size ? `?${q}` : ''}`)
+    }
     if (error) throw new Error('คุณยกเลิกการเข้าสู่ระบบด้วย LINE')
     return token
   }

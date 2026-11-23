@@ -239,7 +239,7 @@ class Fail extends Error {
 }
 
 function authorizePage(q) {
-  const back = (params) => `${q.get('redirect_uri')}?${new URLSearchParams(params)}`
+  const back = (params) => { const u = q.get('redirect_uri'); return `${u}${u.includes('?') ? '&' : '?'}${new URLSearchParams(params)}` }
   const btn = (label, token, cls) => `<a class="${cls}" href="${back({ mock_id_token: token })}">${label}</a>`
   return `<!doctype html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Mock LINE Login (dev)</title><style>

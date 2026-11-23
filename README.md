@@ -1,10 +1,10 @@
-# VOTE TOGETHER · v4.9
+# VOTE TOGETHER · v4.10
 
 **Your Vote. Our Moment.** — ทุกเสียงมีความหมาย ทุกการเลือกสร้างช่วงเวลาร่วมกัน
 
 แอปโหวตกิจกรรมภายในบริษัทรัตนไพบูลย์ · React 19 + Vite 8 + Framer Motion · 3D ด้วย CSS ล้วน · PWA · Light/Dark mode
 
-🔗 https://rattana2555.github.io/vote-together/
+🔗 https://rattanaphaiboon.github.io/app/vote-together/ (อยู่ใน repo แอปของบริษัท `rattanaphaiboon/app` โฟลเดอร์ `vote-together/`)
 
 ## ระบบทำงานอย่างไร
 
@@ -39,10 +39,14 @@
 |---|---|
 | Apps Script | โปรเจกต์ "VOTE TOGETHER API" (scriptId ใน `gas/.clasp.json`) · deploy: `powershell -File D:\Calude\tools\gas-deploy.ps1` ในโฟลเดอร์ `gas` |
 | อนุญาตสิทธิ์สคริปต์ | เปิดหน้า Apps Script แล้วกด Run ฟังก์ชัน `setup` 1 ครั้ง |
-| LIFF | LINE Developers → provider **HR** → LINE Login channel `2012261091` (VOTE TOGETHER, Published) → LIFF `2012261091-KgtW0QdR` |
+| LIFF | LINE Developers → provider **HR** → LINE Login channel `2012261091` (VOTE TOGETHER, Published) → LIFF `2012261091-KgtW0QdR` · Endpoint URL `https://rattanaphaiboon.github.io/app/vote-together/` |
 | ค่าให้เว็บ | GitHub repo → Settings → Secrets and variables → Actions → **Variables**: `VITE_API_BASE` (URL `/exec`), `VITE_LIFF_ID` |
 
-push ขึ้น `main` แล้ว GitHub Actions จะ build และ deploy ขึ้น Pages ให้เอง
+ขึ้นเว็บ: รัน `bash scripts/publish-app.sh "VOTE TOGETHER v4.x — สิ่งที่เปลี่ยน"` สคริปต์จะ build แล้วก๊อปไฟล์ไปไว้ที่ `rattanaphaiboon/app/vote-together/` (ผ่าน worktree `.publish/` ของ `D:\Calude\rattanaphaiboon-app` ไม่แตะไฟล์ของคนอื่นใน clone นั้น) จากนั้น commit และ push ให้ workflow ของ repo แอปเอาขึ้น Pages
+
+repo `rattanaphaiboon/app` ไม่มีหน้า 404 สำหรับ SPA จึงเก็บหน้าไว้ใน query เช่น `…/vote-together/?r=/c/<id>` เปิดซ้ำหรือแชร์ลิงก์แล้วไม่หลุด
+
+repo ต้นฉบับ `rattana2555/vote-together` เก็บโค้ดเท่านั้น Pages เดิมที่ `rattana2555.github.io/vote-together/` เหลือเป็นหน้าพาไปลิงก์ใหม่
 
 ## รันในเครื่อง
 
