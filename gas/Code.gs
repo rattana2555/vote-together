@@ -13,7 +13,7 @@
  * ครั้งแรกหลัง push ให้กด Run ฟังก์ชัน setup() 1 ครั้งเพื่ออนุญาตสิทธิ์
  */
 
-const VER = 'v4.1'
+const VER = 'v4.2'
 
 const USERS_SHEET_ID = '1M6HdISsLN684qRWyQ73CA4AmUzmYtZaOlffDJXZZIXQ'
 const USERS_TAB = 'LINE_USERS'
@@ -836,7 +836,7 @@ function newId(prefix) {
 
 function listCampaigns() {
   const cache = CacheService.getScriptCache()
-  const hit = cache.get('campaigns4')
+  const hit = cache.get('campaigns5')
   if (hit) return JSON.parse(hit)
 
   let rows = readDataTab('CAMPAIGNS')
@@ -858,7 +858,7 @@ function listCampaigns() {
       endsAt: r[3],
       resultsMode: resultsModeOf(r[4]),
       showCounts: resultsModeOf(r[4]) === 'always',
-      source: r[5] === 'sheet' ? 'sheet' : 'app',
+      source: ['sheet', 'form'].indexOf(r[5]) !== -1 ? r[5] : 'app',
       sheetUrl: r[6],
       createdAt: r[7],
       createdBy: r[8],
@@ -869,7 +869,7 @@ function listCampaigns() {
     }))
     .filter((c) => !c.deleted)
     .reverse()
-  cache.put('campaigns4', JSON.stringify(list), 120)
+  cache.put('campaigns5', JSON.stringify(list), 120)
   return list
 }
 
@@ -880,7 +880,7 @@ function writeCampaign(c) {
   const at = ids.indexOf(c.id)
   if (at === -1) appendDataRow('CAMPAIGNS', row)
   else sh.getRange(at + 2, 1, 1, row.length).setNumberFormat('@').setValues([row.map(String)])
-  CacheService.getScriptCache().remove('campaigns4')
+  CacheService.getScriptCache().remove('campaigns5')
 }
 
 function campaignById(id) {

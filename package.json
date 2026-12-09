@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test:gas": "node tests/gas-form-flow.mjs"
   },
   "dependencies": {
     "framer-motion": "14.7.1",
