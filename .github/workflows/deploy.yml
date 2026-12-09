@@ -1,4 +1,4 @@
-name: Deploy to GitHub Pages
+name: Deploy redirect page to GitHub Pages
 
 on:
   push:
@@ -18,22 +18,13 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
+      # The app itself is published to rattanaphaiboon/app (scripts/publish-app.sh).
+      # This repo's Pages only forwards old links to https://rattanaphaiboon.github.io/app/vote-together/
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-      - run: npm ci
-      - run: npm run build
-        env:
-          VITE_BASE: /${{ github.event.repository.name }}/
-          # Set these under Settings > Secrets and variables > Actions > Variables once the backend is ready
-          VITE_API_BASE: ${{ vars.VITE_API_BASE }}
-          VITE_LIFF_ID: ${{ vars.VITE_LIFF_ID }}
-      - run: cp dist/index.html dist/404.html
+      - run: cp redirect/index.html redirect/404.html
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: dist
+          path: redirect
 
   deploy:
     needs: build

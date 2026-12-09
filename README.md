@@ -46,7 +46,7 @@
 
 repo `rattanaphaiboon/app` ไม่มีหน้า 404 สำหรับ SPA จึงเก็บหน้าไว้ใน query เช่น `…/vote-together/?r=/c/<id>` เปิดซ้ำหรือแชร์ลิงก์แล้วไม่หลุด
 
-repo ต้นฉบับ `rattana2555/vote-together` เก็บโค้ดเท่านั้น Pages เดิมที่ `rattana2555.github.io/vote-together/` เหลือเป็นหน้าพาไปลิงก์ใหม่
+repo ต้นฉบับ `rattana2555/vote-together` เก็บโค้ดเท่านั้น Pages เดิมที่ `rattana2555.github.io/vote-together/` เป็นหน้าพาไปลิงก์ใหม่ (`redirect/index.html`) ลิงก์กิจกรรมแบบเก่ายังเปิดได้
 
 ## รันในเครื่อง
 

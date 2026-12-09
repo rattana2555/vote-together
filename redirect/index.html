@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="th">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>VOTE TOGETHER ย้ายแล้ว</title>
+    <script>
+      // The app moved to the company apps site. This page (also served as 404.html) forwards old links,
+      // keeping the page they pointed at: /vote-together/c/<id> and /vote-together/?r=/c/<id> both work.
+      ;(function () {
+        var NEW = 'https://rattanaphaiboon.github.io/app/vote-together/'
+        var route = new URLSearchParams(location.search).get('r')
+        if (!route) {
+          route = location.pathname.replace(/^\/vote-together/, '').replace(/\/(index\.html|404\.html)?$/, '')
+        }
+        if (!/^\/[\w\-\/]{1,200}$/.test(route || '')) route = ''
+        // The old site installed a service worker here: remove it so it cannot serve the old app again.
+        try {
+          if (navigator.serviceWorker) {
+            navigator.serviceWorker.getRegistrations().then(function (list) {
+              list.forEach(function (r) {
+                r.unregister()
+              })
+            })
+          }
+          if (window.caches) {
+            caches.keys().then(function (keys) {
+              keys.forEach(function (k) {
+                caches.delete(k)
+              })
+            })
+          }
+        } catch (e) {}
+        location.replace(NEW + (route ? '?r=' + route : ''))
+      })()
+    </script>
+    <noscript><meta http-equiv="refresh" content="0;url=https://rattanaphaiboon.github.io/app/vote-together/" /></noscript>
+    <style>
+      body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #101426; color: #f8f9ff; font-family: system-ui, sans-serif; text-align: center; padding: 24px; }
+      a { color: #55c7ff; }
+    </style>
+  </head>
+  <body>
+    <p>
+      VOTE TOGETHER ย้ายไปที่<br />
+      <a href="https://rattanaphaiboon.github.io/app/vote-together/">rattanaphaiboon.github.io/app/vote-together</a>
+    </p>
+  </body>
+</html>
