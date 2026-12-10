@@ -1,4 +1,4 @@
-# VOTE TOGETHER · v4.13
+# VOTE TOGETHER · v4.14
 
 **Your Vote. Our Moment.** — ทุกเสียงมีความหมาย ทุกการเลือกสร้างช่วงเวลาร่วมกัน
 

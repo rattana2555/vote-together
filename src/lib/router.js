@@ -8,6 +8,23 @@ const listeners = new Set()
 
 export const toUrl = (to) => (to === '/' ? `${BASE}/` : `${BASE}/?r=${to}`)
 
+// LINE links with a path (liff.line.me/<liffId>/c/abc) arrive as <base>/?liff.state=/c/abc, and LIFF then
+// moves the page to <base>/c/abc, which is a GitHub 404 here. Turn the state into our own ?r= form first,
+// before LIFF starts. The hash is kept: inside LINE it carries the login token.
+function adoptLiffState() {
+  const q = new URLSearchParams(location.search)
+  const state = q.get('liff.state')
+  if (!state || !/^[/?]/.test(state)) return
+  const target = new URL(state, location.origin)
+  q.delete('liff.state')
+  const path = target.pathname.replace(/\/(index\.html)?$/, '')
+  target.searchParams.forEach((v, k) => q.set(k, v))
+  if (path && path !== '/' && !q.has('r')) q.set('r', path)
+  const query = q.toString().replace(/%2F/gi, '/')
+  history.replaceState(history.state, '', `${BASE}/${query ? `?${query}` : ''}${location.hash}`)
+}
+adoptLiffState()
+
 const currentPath = () => {
   const r = new URLSearchParams(location.search).get('r')
   if (r && r.startsWith('/')) return r.replace(/\/$/, '') || '/'
