@@ -23,12 +23,35 @@ export class ApiError extends Error {
   }
 }
 
-async function call(action, payload = {}, { auth = true } = {}) {
+// v4.15+: when 100+ people arrive at once Apps Script sometimes answers "busy" or an error page.
+// Those calls are retried a few times with a random wait so everyone gets through without pressing again.
+// Calls that could create something twice are never retried; votes/answers are safe (the server refuses duplicates).
+const NO_RETRY = new Set(['uploadImage', 'addEntry', 'submitEntry', 'saveCampaign', 'deleteCampaign', 'deleteEntry', 'deleteMyEntry'])
+const RETRY_WAITS = [700, 1500, 3000]
+const TIMEOUT_MS = 30000
+const wait = (ms) => new Promise((r) => setTimeout(r, ms * (0.6 + Math.random() * 0.8)))
+const retryable = (err) => err.status === 0 || err.status === 429 || err.status >= 500 || err.data?.code === 'BUSY'
+
+async function call(action, payload = {}, opts = {}) {
+  const tries = NO_RETRY.has(action) ? 1 : RETRY_WAITS.length + 1
+  for (let i = 0; ; i++) {
+    try {
+      return await callOnce(action, payload, opts)
+    } catch (err) {
+      if (i + 1 >= tries || !(err instanceof ApiError) || !retryable(err)) throw err
+      await wait(RETRY_WAITS[i])
+    }
+  }
+}
+
+async function callOnce(action, payload, { auth = true } = {}) {
   if (!ENV.apiBase) throw new ApiError('ระบบยังไม่เปิดใช้งาน', 0)
   const body = { action, ...payload }
   if (auth && session.token) body.token = session.token
   if (ENV.isMock && store.get(MOCK_FAIL_KEY, sessionStorage) === '1') body.mockFail = true
 
+  const abort = new AbortController()
+  const timer = setTimeout(() => abort.abort(), TIMEOUT_MS)
   let res
   try {
     res = await fetch(ENV.apiBase, {
@@ -36,11 +59,14 @@ async function call(action, payload = {}, { auth = true } = {}) {
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: JSON.stringify(body),
       redirect: 'follow',
+      signal: abort.signal,
     })
   } catch {
     throw new ApiError('เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ ตรวจสอบอินเทอร์เน็ตแล้วลองอีกครั้ง', 0)
+  } finally {
+    clearTimeout(timer)
   }
-  const data = await res.json().catch(() => ({ ok: false, message: `เซิร์ฟเวอร์ตอบกลับผิดรูปแบบ (${res.status})` }))
+  const data = await res.json().catch(() => ({ ok: false, status: res.ok ? 502 : res.status, message: 'ระบบมีผู้ใช้งานพร้อมกันจำนวนมาก กรุณาลองอีกครั้ง' }))
   if (!res.ok || data.ok === false) {
     const status = data.status || res.status
     if (status === 401) session.token = null

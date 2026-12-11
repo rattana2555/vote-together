@@ -13,7 +13,7 @@
  * ครั้งแรกหลัง push ให้กด Run ฟังก์ชัน setup() 1 ครั้งเพื่ออนุญาตสิทธิ์
  */
 
-const VER = 'v4.3'
+const VER = 'v4.4'
 
 const USERS_SHEET_ID = '1M6HdISsLN684qRWyQ73CA4AmUzmYtZaOlffDJXZZIXQ'
 const USERS_TAB = 'LINE_USERS'
@@ -117,7 +117,7 @@ const ACTIONS = {
     let u = findEmployee(line)
     if (!u) {
       // อาจเพิ่งลงทะเบียนกับ LINE HR: อ่านรายชื่อจากชีทใหม่ ไม่ใช้ที่จำไว้
-      CacheService.getScriptCache().remove('users2')
+      refreshUsers()
       u = findEmployee(line)
     }
     if (u) return sessionFor(u, line.picture)
@@ -180,10 +180,14 @@ const ACTIONS = {
     const lock = LockService.getScriptLock()
     if (!lock.tryLock(20000)) throw vtError(503, 'BUSY', 'มีคนส่งคำตอบพร้อมกันจำนวนมาก กรุณาลองอีกครั้ง')
     try {
-      if (readResponses(cfg).some((r) => r.uid === u.uid)) throw vtError(409, 'ALREADY_ANSWERED', 'บัญชีนี้ส่งคำตอบไปแล้ว')
-      appendDataRow('RESPONSES', [cfg.id, nowText(), u.uid, u.empId, displayName(u), JSON.stringify(answers), readableAnswers(qs, answers)])
+      const all = readResponsesSheet(cfg)
+      if (all.some((r) => r.uid === u.uid)) throw vtError(409, 'ALREADY_ANSWERED', 'บัญชีนี้ส่งคำตอบไปแล้ว')
+      const time = nowText()
+      appendDataRow('RESPONSES', [cfg.id, time, u.uid, u.empId, displayName(u), JSON.stringify(answers), readableAnswers(qs, answers)])
+      all.push({ time: time, uid: u.uid, empId: u.empId, name: displayName(u), answers: answers })
+      bigCachePut('resp:' + cfg.id, all, 300)
       CacheService.getScriptCache().remove('live:' + cfg.id)
-      return { answers: answers, results: resultsVisible(cfg, u, true) ? aggregate(qs, readResponses(cfg), false) : null }
+      return { answers: answers, results: resultsVisible(cfg, u, true) ? aggregate(qs, all, false) : null }
     } finally {
       lock.releaseLock()
     }
@@ -289,11 +293,14 @@ const ACTIONS = {
     const lock = LockService.getScriptLock()
     if (!lock.tryLock(20000)) throw vtError(503, 'BUSY', 'มีคนโหวตพร้อมกันจำนวนมาก กรุณาลองอีกครั้ง')
     try {
-      const votes = readVotes(cfg)
+      const votes = readVotesSheet(cfg)
       const mine = votes.find((v) => v.uid === u.uid)
       if (mine) throw vtError(409, 'ALREADY_VOTED', 'บัญชีนี้โหวตไปแล้ว', { votedEntryId: mine.entryId })
-      appendVote(cfg, [nowText(), u.uid, u.empId, displayName(u), entry.id, entry.title])
-      const count = votes.filter((v) => v.entryId === entry.id).length + 1
+      const row = [nowText(), u.uid, u.empId, displayName(u), entry.id, entry.title]
+      appendVote(cfg, row)
+      votes.push({ time: row[0], uid: row[1], empId: row[2], name: row[3], entryId: row[4], title: row[5] })
+      bigCachePut('votes:' + cfg.id, votes, 300)
+      const count = votes.filter((v) => v.entryId === entry.id).length
       CacheService.getScriptCache().remove('live:' + cfg.id)
       return { entryId: entry.id, votes: resultsVisible(cfg, u, true) ? count : undefined }
     } finally {
@@ -306,7 +313,7 @@ const ACTIONS = {
   stats: (body) => {
     requireAdmin(body)
     const cfg = campaignById(body.campaignId)
-    const votes = readVotes(cfg)
+    const votes = readVotes(cfg, true)
     const counts = countVotes(votes)
     return {
       campaign: publicCampaign(cfg),
@@ -326,7 +333,7 @@ const ACTIONS = {
   campaignEntries: (body) => {
     requireAdmin(body)
     const cfg = campaignById(body.campaignId)
-    const counts = countVotes(readVotes(cfg))
+    const counts = countVotes(readVotes(cfg, true))
     return {
       entries: readEntries(cfg).map((e) => Object.assign({}, e, { votes: counts[e.id] || 0 })),
       detected: cfg.source === 'sheet' ? describeEvent(cfg) : null,
@@ -450,14 +457,14 @@ const ACTIONS = {
   campaignQuestions: (body) => {
     requireAdmin(body)
     const cfg = campaignById(body.campaignId)
-    return { questions: readQuestions(cfg), responses: readResponses(cfg).length }
+    return { questions: readQuestions(cfg), responses: readResponses(cfg, true).length }
   },
 
   saveQuestions: (body) => {
     requireAdmin(body)
     const cfg = campaignById(body.campaignId)
     if (cfg.source !== 'form') throw vtError(400, 'NOT_FORM', 'กิจกรรมนี้ไม่ใช่แบบสอบถาม')
-    if (readResponses(cfg).length) throw vtError(409, 'HAS_RESPONSES', 'มีคนตอบแล้ว แก้คำถามไม่ได้ ให้สร้างกิจกรรมใหม่แทน')
+    if (readResponses(cfg, true).length) throw vtError(409, 'HAS_RESPONSES', 'มีคนตอบแล้ว แก้คำถามไม่ได้ ให้สร้างกิจกรรมใหม่แทน')
     const qs = cleanQuestions(body.questions)
     writeQuestions(cfg, qs)
     return { questions: qs }
@@ -476,7 +483,7 @@ const ACTIONS = {
     const qs = readQuestions(cfg)
     return Object.assign(
       { campaign: publicCampaign(cfg), eligible: Object.keys(getUsers()).length, updatedAt: new Date().toISOString() },
-      aggregate(qs, readResponses(cfg), true),
+      aggregate(qs, readResponses(cfg, true), true),
     )
   },
 
@@ -744,10 +751,37 @@ function adminList() {
 
 /* ───────────── users (LINE_USERS) ───────────── */
 
+/*
+ * v4.4 รองรับคนเข้าพร้อมกันจำนวนมาก
+ * รายชื่อ LINE HR ใหญ่เกิน 100KB (ขีดจำกัดต่อช่องของ CacheService) จึงแบ่งเก็บเป็นหลายช่อง จำไว้ 6 ชม.
+ * ถ้าหมดอายุ ให้คำขอเดียวอ่านชีทใหม่ คำขอที่เหลือรอสักครู่แล้วใช้ผลเดียวกัน ไม่ต้องเปิดชีทพร้อมกันเป็นร้อยครั้ง
+ */
+let USERS_MEMO = null
 function getUsers() {
+  if (USERS_MEMO) return USERS_MEMO
+  const hit = bigCacheGet('users4')
+  if (hit) return (USERS_MEMO = hit)
+  const lock = LockService.getScriptLock()
+  const locked = lock.tryLock(15000)
+  try {
+    const again = bigCacheGet('users4')
+    if (again) return (USERS_MEMO = again)
+    return (USERS_MEMO = readUsersSheet())
+  } finally {
+    if (locked) lock.releaseLock()
+  }
+}
+
+// อ่านรายชื่อใหม่จากชีท LINE HR (คนที่เพิ่งลงทะเบียน) อย่างมากนาทีละครั้ง กันคนที่ยังไม่ลงทะเบียนกดซ้ำจนชีทถูกเปิดถี่
+function refreshUsers() {
   const cache = CacheService.getScriptCache()
-  const hit = cache.get('users2')
-  if (hit) return JSON.parse(hit)
+  if (cache.get('users4:fresh')) return getUsers()
+  cache.put('users4:fresh', '1', 60)
+  USERS_MEMO = null
+  return (USERS_MEMO = readUsersSheet())
+}
+
+function readUsersSheet() {
   const sh = SpreadsheetApp.openById(USERS_SHEET_ID).getSheetByName(USERS_TAB)
   const values = sh.getRange(2, 1, Math.max(sh.getLastRow() - 1, 1), 14).getDisplayValues()
   const users = {}
@@ -767,12 +801,50 @@ function getUsers() {
       photoId: driveId(r[13]),
     }
   })
-  try {
-    cache.put('users2', JSON.stringify(users), 600)
-  } catch (_) {
-    /* over 100KB: read the sheet each time */
-  }
+  bigCachePut('users4', users, 21600)
   return users
+}
+
+// เก็บค่าใหญ่ใน CacheService โดยแบ่งเป็นช่องละไม่เกิน ~90KB (ช่องหลักบอกจำนวนชิ้นและรุ่น)
+function bigCacheGet(key) {
+  const cache = CacheService.getScriptCache()
+  const meta = cache.get(key)
+  if (!meta) return null
+  const m = meta.split(':')
+  const n = Number(m[1])
+  const keys = []
+  for (let i = 0; i < n; i++) keys.push(key + ':' + m[0] + ':' + i)
+  const parts = cache.getAll(keys)
+  let text = ''
+  for (let i = 0; i < n; i++) {
+    if (parts[keys[i]] == null) return null
+    text += parts[keys[i]]
+  }
+  try {
+    return JSON.parse(text)
+  } catch (_) {
+    return null
+  }
+}
+
+function bigCachePut(key, value, seconds) {
+  const cache = CacheService.getScriptCache()
+  const text = JSON.stringify(value)
+  const stamp = Utilities.getUuid().slice(0, 8)
+  const size = 30000 // characters: Thai text is up to 3 bytes each, 30000 chars stays under 100KB
+  const parts = {}
+  let n = 0
+  for (let i = 0; i < text.length; i += size) parts[key + ':' + stamp + ':' + n++] = text.slice(i, i + size)
+  try {
+    cache.putAll(parts, seconds)
+    cache.put(key, stamp + ':' + n, seconds)
+  } catch (_) {
+    /* cache full or unavailable: the next request reads the sheet */
+  }
+}
+
+function bigCacheDrop(key) {
+  CacheService.getScriptCache().remove(key)
 }
 
 /*
@@ -832,7 +904,9 @@ function displayName(u) {
 
 /* ───────────── data book (VOTE TOGETHER Data) ───────────── */
 
+let BOOK_MEMO = null
 function dataBook() {
+  if (BOOK_MEMO) return BOOK_MEMO
   const props = PropertiesService.getScriptProperties()
   const id = props.getProperty('DATA_SHEET_ID')
   let ss = null
@@ -847,6 +921,9 @@ function dataBook() {
     ss = SpreadsheetApp.create('VOTE TOGETHER Data')
     props.setProperty('DATA_SHEET_ID', ss.getId())
   }
+  // v4.4 ตรวจ/สร้างแท็บแค่ชั่วโมงละครั้ง ไม่ใช่ทุกคำขอ
+  const cache = CacheService.getScriptCache()
+  if (id && cache.get('book:ok:' + VER)) return (BOOK_MEMO = ss)
   Object.keys(DATA_TABS).forEach((name) => {
     const existing = ss.getSheetByName(name)
     if (existing && existing.getLastColumn() < DATA_TABS[name].length) {
@@ -860,7 +937,8 @@ function dataBook() {
   ss.getSheets()
     .filter((s) => !DATA_TABS[s.getName()])
     .forEach((s) => s.getLastRow() === 0 && ss.getSheets().length > 1 && ss.deleteSheet(s))
-  return ss
+  cache.put('book:ok:' + VER, '1', 3600)
+  return (BOOK_MEMO = ss)
 }
 
 function readDataTab(name) {
@@ -1051,7 +1129,7 @@ function readAppEntries(cfg) {
 
 function removeAppEntry(cfg, entryId) {
   if (cfg.source !== 'app') throw vtError(400, 'WRONG_SOURCE', 'ผลงานของกิจกรรมนี้อยู่ในชีท ให้ลบที่ชีทแทน')
-  if (readVotes(cfg).some((v) => v.entryId === entryId)) throw vtError(409, 'HAS_VOTES', 'ผลงานนี้มีคนโหวตแล้ว ลบไม่ได้')
+  if (readVotes(cfg, true).some((v) => v.entryId === entryId)) throw vtError(409, 'HAS_VOTES', 'ผลงานนี้มีคนโหวตแล้ว ลบไม่ได้')
   const sh = dataBook().getSheetByName('ENTRIES')
   const rows = sh.getDataRange().getDisplayValues()
   const i = rows.findIndex((r, k) => k > 0 && r[0] === cfg.id && r[1] === entryId)
@@ -1147,8 +1225,23 @@ function eventVotesSheet(cfg) {
   return sh
 }
 
-function readVotes(cfg) {
+/*
+ * v4.4 โหวต/คำตอบของแต่ละกิจกรรมจำไว้ในแคช 2 นาที ตอนมีคนโหวตหรือตอบ จะอัปเดตแคชทันทีภายใต้ lock
+ * การตัดสินว่าโหวตซ้ำหรือไม่ อ่านจากชีทจริงเสมอ (fresh = true)
+ */
+function readVotes(cfg, fresh) {
   if (cfg.source === 'form') return []
+  const key = 'votes:' + cfg.id
+  if (!fresh) {
+    const hit = bigCacheGet(key)
+    if (hit) return hit
+  }
+  const list = readVotesSheet(cfg)
+  bigCachePut(key, list, fresh ? 300 : 120)
+  return list
+}
+
+function readVotesSheet(cfg) {
   const toVote = (r) => ({ time: r[0], uid: r[1], empId: r[2], name: r[3], entryId: r[4], title: r[5] })
   if (cfg.source === 'app') {
     return readDataTab('VOTES')
@@ -1253,8 +1346,19 @@ function formImageIds(cfg) {
   return ids
 }
 
-function readResponses(cfg) {
+function readResponses(cfg, fresh) {
   if (cfg.source !== 'form') return []
+  const key = 'resp:' + cfg.id
+  if (!fresh) {
+    const hit = bigCacheGet(key)
+    if (hit) return hit
+  }
+  const list = readResponsesSheet(cfg)
+  bigCachePut(key, list, fresh ? 300 : 120)
+  return list
+}
+
+function readResponsesSheet(cfg) {
   return readDataTab('RESPONSES')
     .filter((r) => r[0] === cfg.id && r[2])
     .map((r) => {
