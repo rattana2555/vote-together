@@ -82,7 +82,7 @@ export const api = {
   getLineHrLink: () => call('getLineHrLink'),
   saveLineHrLink: (value) => call('saveLineHrLink', { value }),
   accessRequests: () => call('accessRequests').then((d) => d.requests),
-  resolveAccess: (sub, approve, empId) => call('resolveAccess', { sub, approve, empId }),
+  resolveAccess: (sub, approve, empId, force = false) => call('resolveAccess', { sub, approve, empId, force }),
   admins: () => call('admins').then((d) => d.admins),
   saveAdmins: (empIds) => call('saveAdmins', { empIds }).then((d) => d.admins),
 }

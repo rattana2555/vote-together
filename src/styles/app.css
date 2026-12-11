@@ -2700,6 +2700,42 @@ button.dropzone {
 .request-arrow {
   color: var(--text-3);
 }
+.request-note {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 12px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.request-note.is-warn {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.request-note.is-ok {
+  background: color-mix(in srgb, var(--success) 12%, transparent);
+  color: var(--success);
+}
+.request-suggest {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text-3);
+}
+.request-suggest button {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-solid);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.request-suggest button.is-on {
+  border-color: var(--success);
+  color: var(--success);
+}
 .request-actions {
   display: flex;
   flex-wrap: wrap;

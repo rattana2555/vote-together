@@ -31,7 +31,15 @@ export default function AccessRequests({ onCount }) {
     setBusy(req.sub)
     setError('')
     try {
-      await api.resolveAccess(req.sub, approve, empIds[req.sub] ?? req.empId)
+      const empId = empIds[req.sub] ?? req.empId
+      try {
+        await api.resolveAccess(req.sub, approve, empId)
+      } catch (err) {
+        // Neither the LINE name nor the picture matches: the admin must confirm it really is this person
+        if (err.data?.code !== 'CHECK_MATCH') throw err
+        if (!window.confirm(`${err.message}\n\nยืนยันว่าบัญชี LINE นี้คือรหัส ${empId} จริงหรือไม่?\nถ้าผูกผิด คำตอบและโหวตของคนนี้จะไปอยู่ในชื่อคนอื่น`)) return
+        await api.resolveAccess(req.sub, approve, empId, true)
+      }
       await load()
     } catch (err) {
       setError(err.message)
@@ -91,6 +99,23 @@ export default function AccessRequests({ onCount }) {
                     </div>
                   </div>
                 </div>
+                {r.employee && r.samePicture && <p className="request-note is-ok">รูปโปรไฟล์ตรงกับบัญชีที่ลงทะเบียน LINE HR ของ {r.employee.display}</p>}
+                {r.employee && r.nameMismatch && !r.samePicture && (
+                  <p className="request-note is-warn">
+                    ชื่อ LINE “{r.lineName}” ไม่ตรงกับชื่อที่ {r.employee.display} ลงทะเบียนไว้ (“{r.employee.lineName}”) และรูปไม่ตรงกัน ตรวจให้แน่ใจก่อนยืนยัน
+                  </p>
+                )}
+                {r.suggestions?.length > 0 && (
+                  <div className="request-suggest">
+                    <span>บัญชีนี้ตรงกับที่ลงทะเบียนไว้ของ</span>
+                    {r.suggestions.map((s) => (
+                      <button key={s.empId} type="button" className={(empIds[r.sub] ?? r.empId) === s.empId ? 'is-on' : ''} onClick={() => setEmpIds((m) => ({ ...m, [r.sub]: s.empId }))}>
+                        {s.display} · {s.empId}
+                        {s.samePicture ? ' · รูปตรง' : ''}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <div className="request-actions">
                   <input
                     value={empIds[r.sub] ?? r.empId}

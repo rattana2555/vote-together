@@ -13,7 +13,7 @@
  * ครั้งแรกหลัง push ให้กด Run ฟังก์ชัน setup() 1 ครั้งเพื่ออนุญาตสิทธิ์
  */
 
-const VER = 'v4.2'
+const VER = 'v4.3'
 
 const USERS_SHEET_ID = '1M6HdISsLN684qRWyQ73CA4AmUzmYtZaOlffDJXZZIXQ'
 const USERS_TAB = 'LINE_USERS'
@@ -506,6 +506,7 @@ const ACTIONS = {
         .filter((r) => r[0] && r[4] !== 'อนุมัติแล้ว' && r[4] !== 'ปฏิเสธ')
         .map((r) => {
           const emp = byEmp[r[3]]
+          const check = accessCheck(users, r[0], r[1], r[2], emp)
           return {
             sub: r[0],
             lineName: r[1],
@@ -514,6 +515,9 @@ const ACTIONS = {
             status: r[4],
             requestedAt: r[5],
             employee: emp ? { empId: emp.empId, display: displayName(emp), dept: emp.dept, branch: emp.branch, photoId: emp.photoId, lineName: emp.lineName } : null,
+            nameMismatch: check.nameMismatch,
+            samePicture: check.samePicture,
+            suggestions: check.suggestions,
           }
         })
         .reverse(),
@@ -529,6 +533,17 @@ const ACTIONS = {
       const empId = String(body.empId || row.values[3] || '').trim()
       const uid = Object.keys(users).find((k) => users[k].empId === empId)
       if (!uid) throw vtError(400, 'UNKNOWN_EMPLOYEE', 'ไม่พบรหัสพนักงาน ' + empId + ' ในรายชื่อที่ลงทะเบียน LINE HR')
+      // v4.3: a LINE account approved as the wrong employee answers in that person's name (2026-12-10).
+      // When neither the LINE name nor the profile picture matches the chosen employee, ask the admin again.
+      if (!body.force) {
+        const check = accessCheck(users, row.values[0], row.values[1], row.values[2], users[uid])
+        if (check.nameMismatch && !check.samePicture) {
+          const hint = check.suggestions.length ? ' · บัญชีนี้ตรงกับ ' + check.suggestions.map((x) => x.display + ' (' + x.empId + ')').join(', ') : ''
+          throw vtError(409, 'CHECK_MATCH', 'ชื่อ LINE “' + row.values[1] + '” และรูปไม่ตรงกับ ' + displayName(users[uid]) + ' (ชื่อใน LINE HR: ' + (users[uid].lineName || '—') + ')' + hint, {
+            suggestions: check.suggestions,
+          })
+        }
+      }
       PropertiesService.getScriptProperties().setProperty('link:' + row.values[0], uid)
       row.sheet.getRange(row.index, 4, 1, 5).setNumberFormat('@').setValues([[empId, 'อนุมัติแล้ว', row.values[5], displayName(admin), nowText()]])
     } else {
@@ -593,6 +608,55 @@ function verifyLineIdToken(idToken) {
 }
 
 // บันทึกคนที่ login ไม่ผ่าน (1 แถวต่อบัญชี LINE) ให้แอดมินดู/ยืนยันได้
+/*
+ * v4.3 ตรวจคำขอเข้าใช้ก่อนแอดมินกดยืนยัน
+ * - nameMismatch: ชื่อ LINE ของบัญชีที่ขอ ไม่ตรงกับชื่อ LINE ที่ลงทะเบียนไว้ของพนักงานที่จะผูก
+ * - samePicture: รูปโปรไฟล์เป็นรูปเดียวกันจริง (เทียบไฟล์รูป เพราะลิงก์รูปของ LINE แต่ละช่องทางไม่เหมือนกัน)
+ * - suggestions: พนักงานที่ชื่อ LINE หรือรูปตรงกับบัญชีที่ขอ
+ */
+function accessCheck(users, sub, lineName, picture, emp) {
+  const name = normName(lineName)
+  const list = Object.keys(users).map((k) => users[k])
+  const byName = name ? list.filter((u) => u.lineName === name) : []
+  const pool = byName.slice(0, 6)
+  if (emp && pool.indexOf(emp) === -1) pool.push(emp)
+  const same = samePictureUids(sub, picture, pool)
+  const seen = {}
+  const suggestions = byName
+    .concat(pool.filter((u) => same[u.uid]))
+    .filter((u) => (seen[u.uid] ? false : (seen[u.uid] = true)))
+    .filter((u) => !emp || u.uid !== emp.uid)
+    .slice(0, 5)
+    .map((u) => ({ empId: u.empId, display: displayName(u), lineName: u.lineName, samePicture: Boolean(same[u.uid]) }))
+  return {
+    nameMismatch: Boolean(emp && emp.lineName && name && emp.lineName !== name),
+    samePicture: Boolean(emp && same[emp.uid]),
+    suggestions: suggestions,
+  }
+}
+
+// uid → true เมื่อรูปโปรไฟล์ของพนักงานเป็นไฟล์เดียวกับรูปของบัญชีที่ขอ (จำผลไว้ 6 ชม.)
+function samePictureUids(sub, picture, people) {
+  const out = {}
+  if (!/^https:\/\/[\w.-]*line-scdn\.net\//.test(String(picture || '')) || !people.length) return out
+  const cache = CacheService.getScriptCache()
+  const key = 'pic1:' + sub + ':' + people.map((u) => u.uid.slice(-6)).join('')
+  const hit = cache.get(key)
+  if (hit) return JSON.parse(hit)
+  const withPic = people.filter((u) => u.picKey)
+  try {
+    const urls = [String(picture).replace(/\/(small|large|preview)$/, '') + '/small'].concat(withPic.map((u) => 'https://profile.line-scdn.net/' + u.picKey + '/small'))
+    const res = UrlFetchApp.fetchAll(urls.map((url) => ({ url: url, muteHttpExceptions: true })))
+    const digest = (r) => (r.getResponseCode() === 200 ? Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, r.getContent())) : '')
+    const mine = digest(res[0])
+    if (mine) withPic.forEach((u, i) => { if (digest(res[i + 1]) === mine) out[u.uid] = true })
+  } catch (_) {
+    return out // LINE รูปโหลดไม่ได้: ไม่เดา
+  }
+  cache.put(key, JSON.stringify(out), 6 * 3600)
+  return out
+}
+
 function accessRow(sub) {
   const sh = dataBook().getSheetByName('ACCESS')
   if (sh.getLastRow() < 2) return null

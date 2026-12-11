@@ -303,7 +303,10 @@ const actions = {
         .filter(([, r]) => !['อนุมัติแล้ว', 'ปฏิเสธ'].includes(r.status))
         .map(([sub, r]) => {
           const emp = Object.values(USERS).find((x) => x.empId === r.empId)
-          return { sub, lineName: r.lineName, picture: svgData('av3'), empId: r.empId, status: r.status, requestedAt: r.requestedAt, employee: emp ? { empId: emp.empId, display: display(emp), dept: emp.dept, branch: emp.branch, photoId: emp.avatarId, lineName: emp.nick } : null }
+          const suggestions = Object.values(USERS)
+            .filter((x) => x.nick === r.lineName && x !== emp)
+            .map((x) => ({ empId: x.empId, display: display(x), lineName: x.nick, samePicture: false }))
+          return { sub, lineName: r.lineName, picture: svgData('av3'), empId: r.empId, status: r.status, requestedAt: r.requestedAt, employee: emp ? { empId: emp.empId, display: display(emp), dept: emp.dept, branch: emp.branch, photoId: emp.avatarId, lineName: emp.nick } : null, nameMismatch: Boolean(emp && emp.nick !== r.lineName), samePicture: false, suggestions }
         }),
     }
   },
@@ -314,6 +317,7 @@ const actions = {
     if (b.approve) {
       const emp = Object.values(USERS).find((x) => x.empId === String(b.empId || r.empId))
       if (!emp) throw new Fail(400, 'UNKNOWN_EMPLOYEE', `ไม่พบรหัสพนักงาน ${b.empId || r.empId} ในรายชื่อที่ลงทะเบียน LINE HR`)
+      if (!b.force && emp.nick !== r.lineName) throw new Fail(409, 'CHECK_MATCH', `ชื่อ LINE “${r.lineName}” และรูปไม่ตรงกับ ${display(emp)} (ชื่อใน LINE HR: ${emp.nick})`)
       accessLinks.set(b.sub, emp.uid)
       r.status = 'อนุมัติแล้ว'
     } else r.status = 'ปฏิเสธ'

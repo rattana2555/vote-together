@@ -72,8 +72,9 @@ vm.runInContext(fs.readFileSync(new URL('../gas/Code.gs', import.meta.url), 'utf
 
 // Identity is not what is under test: swap the LINE/session checks for two fixed people.
 const USERS = {
-  admin: { uid: 'Uadmin', empId: '68030', name: 'แอดมิน', nick: 'แอด' },
-  voter: { uid: 'Uvoter', empId: '70001', name: 'พนักงาน', nick: 'โหวต' },
+  admin: { uid: 'Uadmin', empId: '68030', name: 'แอดมิน', nick: 'แอด', lineName: 'Jack' },
+  voter: { uid: 'Uvoter', empId: '70001', name: 'พนักงาน', nick: 'โหวต', lineName: 'NAN' },
+  other: { uid: 'Uother', empId: '21022', name: 'คนอื่น', nick: 'แนน', lineName: 'lalita' },
 }
 vm.runInContext(
   `readSession = (t) => (USERS_FAKE[t] ? { uid: USERS_FAKE[t].uid } : null);
@@ -130,5 +131,16 @@ dropCache()
 const again = ok(call('campaigns', 'admin'), 'campaigns').campaigns.find((c) => c.id === photo.id)
 assert.equal(again.source, 'app'); assert.equal(again.allowSubmit, true)
 assert.equal(call('saveQuestions', 'admin', { campaignId: photo.id, questions: qs }).code, 'NOT_FORM')
+
+// 7. approving a LINE account as an employee whose LINE name doesn't match asks again (v4.3)
+sandbox.appendDataRow('ACCESS', ['Ustranger', 'NAN', '', '21022', 'รอแอดมินยืนยัน', '2026-12-09 11:40:00', '', ''])
+const reqs = ok(call('accessRequests', 'admin'), 'accessRequests').requests
+const req = reqs.find((r) => r.sub === 'Ustranger')
+assert.equal(req.nameMismatch, true)
+assert.deepEqual(req.suggestions.map((x) => x.empId), ['70001'], 'suggests the employee registered as NAN')
+const wrong = call('resolveAccess', 'admin', { sub: 'Ustranger', approve: true, empId: '21022' })
+assert.equal(wrong.code, 'CHECK_MATCH')
+ok(call('resolveAccess', 'admin', { sub: 'Ustranger', approve: true, empId: '70001' }), 'approve matching employee')
+assert.equal(sandbox.PropertiesService.getScriptProperties().getProperty('link:Ustranger'), 'Uvoter')
 
 console.log('ok — questionnaire flow works on gas/Code.gs', sandbox.VER ?? '')
