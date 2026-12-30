@@ -40,6 +40,7 @@ class Book {
 }
 
 const reads = {}
+let failOpens = 0 // the next N openById calls fail, like Google refusing under load
 const opens = {}
 const books = {}
 const props = {}
@@ -72,7 +73,7 @@ const services = {
   console,
   SpreadsheetApp: {
     create: () => { const b = new Book('book' + Object.keys(books).length); books[b.id] = b; return b },
-    openById: (id) => { opens[id] = (opens[id] || 0) + 1; if (!books[id]) throw new Error('no such book'); return books[id] },
+    openById: (id) => { opens[id] = (opens[id] || 0) + 1; if (failOpens > 0) { failOpens--; throw new Error('Service Spreadsheets failed') } if (!books[id]) throw new Error('no such book'); return books[id] },
     flush() {},
   },
   PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => props[k] ?? null, setProperty: (k, v) => void (props[k] = String(v)) }) },
@@ -81,6 +82,7 @@ const services = {
   ContentService: { MimeType: { JSON: 'json' }, createTextOutput: (t) => ({ text: t, setMimeType() { return this } }) },
   Utilities: {
     Charset: { UTF_8: 'utf8' },
+    sleep() {},
     getUuid: () => crypto.randomUUID(),
     base64EncodeWebSafe: (s) => Buffer.from(typeof s === 'string' ? s : Uint8Array.from(s)).toString('base64url'),
     base64DecodeWebSafe: (s) => [...Buffer.from(s, 'base64url')],
@@ -134,4 +136,18 @@ assert.ok(responseReads <= 160, `answers should be read from the cache between s
 const again = request('submitResponse', { token: tokenFor(crowd[0]), campaignId: made.id, answers: { [q.id]: q.options[0].id } })
 assert.equal(again.code, 'ALREADY_ANSWERED')
 assert.equal(ok(request('formResults', { token: admin, campaignId: made.id }), 'formResults').results?.total ?? 150, 150)
+// Google refusing to open the data sheet must never make the backend swap to a new empty one (2026-12-11)
+const book = props.DATA_SHEET_ID, count = Object.keys(books).length
+cache.clear()
+request('me', { token: admin }) // employee list back in the cache, so only the data sheet is opened below
+failOpens = 1
+ok(request('campaigns', { token: admin }), 'one refusal is retried')
+cache.delete('campaigns5')
+failOpens = 99
+const refused = request('campaigns', { token: admin })
+assert.equal(refused.code, 'BUSY'); assert.equal(refused.status, 503)
+failOpens = 0
+assert.equal(props.DATA_SHEET_ID, book, 'data sheet must not change'); assert.equal(Object.keys(books).length, count, 'no new sheet')
+assert.ok(ok(request('campaigns', { token: admin }), 'after recovery').campaigns.some((c) => c.id === made.id), 'activity still there')
+
 console.log('ok — crowd load stays on the cache')

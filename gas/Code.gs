@@ -13,7 +13,7 @@
  * ครั้งแรกหลัง push ให้กด Run ฟังก์ชัน setup() 1 ครั้งเพื่ออนุญาตสิทธิ์
  */
 
-const VER = 'v4.4'
+const VER = 'v4.5'
 
 const USERS_SHEET_ID = '1M6HdISsLN684qRWyQ73CA4AmUzmYtZaOlffDJXZZIXQ'
 const USERS_TAB = 'LINE_USERS'
@@ -109,6 +109,8 @@ const ACTIONS = {
       users: Object.keys(getUsers()).length,
       campaigns: list.length,
       published: list.filter((c) => c.published).length,
+      // v4.5 รหัสกิจกรรมและสถานะ (ไม่มีข้อมูลส่วนตัว) ไว้ตรวจว่ากิจกรรมหายหรือแค่ซ่อน
+      list: list.map((c) => ({ id: c.id, source: c.source, published: c.published, closed: isClosed(c) })),
     }
   },
 
@@ -904,23 +906,41 @@ function displayName(u) {
 
 /* ───────────── data book (VOTE TOGETHER Data) ───────────── */
 
+function openWithRetry(open) {
+  for (let i = 0; i < 3; i++) {
+    try {
+      return open()
+    } catch (err) {
+      console.error('open failed (' + (i + 1) + '/3): ' + err)
+      if (i < 2) Utilities.sleep(400 + Math.floor(Math.random() * 800))
+    }
+  }
+  throw vtError(503, 'BUSY', 'ระบบมีผู้ใช้งานพร้อมกันจำนวนมาก กรุณาลองอีกครั้ง')
+}
+
+// ใช้เฉพาะติดตั้งครั้งแรกที่ยังไม่เคยมีรหัสชีท
+function createDataBook(props) {
+  const lock = LockService.getScriptLock()
+  if (!lock.tryLock(20000)) throw vtError(503, 'BUSY', 'ระบบกำลังเตรียมข้อมูล กรุณาลองอีกครั้ง')
+  try {
+    const made = props.getProperty('DATA_SHEET_ID')
+    if (made) return SpreadsheetApp.openById(made)
+    const ss = SpreadsheetApp.create('VOTE TOGETHER Data')
+    props.setProperty('DATA_SHEET_ID', ss.getId())
+    return ss
+  } finally {
+    lock.releaseLock()
+  }
+}
+
 let BOOK_MEMO = null
 function dataBook() {
   if (BOOK_MEMO) return BOOK_MEMO
   const props = PropertiesService.getScriptProperties()
   const id = props.getProperty('DATA_SHEET_ID')
-  let ss = null
-  if (id) {
-    try {
-      ss = SpreadsheetApp.openById(id)
-    } catch (_) {
-      ss = null
-    }
-  }
-  if (!ss) {
-    ss = SpreadsheetApp.create('VOTE TOGETHER Data')
-    props.setProperty('DATA_SHEET_ID', ss.getId())
-  }
+  // v4.5 มีรหัสชีทอยู่แล้วแต่เปิดไม่ได้ (เช่น Google ปฏิเสธชั่วคราวตอนคนเข้าพร้อมกัน) = ลองใหม่ แล้วแจ้งว่าไม่ว่าง
+  // ห้ามสร้างชีทใหม่แทนเด็ดขาด: 2026-12-11 ระบบเคยสลับไปใช้ชีทเปล่า กิจกรรมทั้งหมดเลยหายจากหน้าแอป
+  const ss = id ? openWithRetry(() => SpreadsheetApp.openById(id)) : createDataBook(props)
   // v4.4 ตรวจ/สร้างแท็บแค่ชั่วโมงละครั้ง ไม่ใช่ทุกคำขอ
   const cache = CacheService.getScriptCache()
   if (id && cache.get('book:ok:' + VER)) return (BOOK_MEMO = ss)
@@ -956,13 +976,7 @@ function appendDataRow(name, row) {
 function uploadFolder() {
   const props = PropertiesService.getScriptProperties()
   const id = props.getProperty('UPLOAD_FOLDER_ID')
-  if (id) {
-    try {
-      return DriveApp.getFolderById(id)
-    } catch (_) {
-      /* recreate below */
-    }
-  }
+  if (id) return openWithRetry(() => DriveApp.getFolderById(id))
   const parents = DriveApp.getFileById(dataBook().getId()).getParents()
   const parent = parents.hasNext() ? parents.next() : DriveApp.getRootFolder()
   const folder = parent.createFolder('VOTE TOGETHER Uploads')
