@@ -2,6 +2,7 @@
 // text/plain keeps it a "simple" CORS request, which Apps Script can answer.
 import { ENV } from '../config.js'
 import { store } from './storage.js'
+import { syncClock } from './phase.js'
 
 const TOKEN_KEY = 'vt-session'
 export const MOCK_FAIL_KEY = 'vt-mock-fail-votes'
@@ -72,6 +73,7 @@ async function callOnce(action, payload, { auth = true } = {}) {
     if (status === 401) session.token = null
     throw new ApiError(data.message || `เกิดข้อผิดพลาด (${status})`, status, data)
   }
+  syncClock(data.now)
   return data
 }
 

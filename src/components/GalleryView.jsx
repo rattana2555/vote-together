@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, LayoutGroup, motion } from 'framer-motion'
 import EntryCard from './EntryCard.jsx'
 import DetailView from './DetailView.jsx'
@@ -14,6 +14,7 @@ import { spring } from '../lib/motion.js'
 import { api } from '../lib/api.js'
 import { fetchEntries, readCached, writeCached } from '../lib/dataCache.js'
 import { navigate } from '../lib/router.js'
+import { fmtWhen } from '../lib/phase.js'
 
 // Masonry with real columns (not CSS `columns`): WebKit, incl. LINE's in-app browser on iPhone,
 // never reports items in the 2nd+ CSS column as visible, so they stayed hidden.
@@ -46,7 +47,7 @@ function balanceColumns(items, n) {
 }
 
 // Photo-contest campaigns: pick one entry, confirm, and the vote counts only once the backend saved it.
-export default function GalleryView({ campaign, user }) {
+export default function GalleryView({ campaign, phases, user }) {
   const saved = readCached(`entries:${campaign.id}`)
   const [entries, setEntries] = useState(() => saved?.entries || null)
   const [votedEntryId, setVotedEntryId] = useState(() => saved?.votedEntryId ?? null)
@@ -81,6 +82,17 @@ export default function GalleryView({ campaign, user }) {
   useEffect(() => {
     load()
   }, [load])
+
+  // Voting just opened while the page was showing: get the photos sent since.
+  // Spread over a few seconds so 100+ open pages don't all ask at the same moment.
+  const lastVote = useRef(phases.vote)
+  useEffect(() => {
+    const opened = lastVote.current === 'soon' && phases.vote === 'open'
+    lastVote.current = phases.vote
+    if (!opened) return
+    const timer = setTimeout(load, Math.random() * 8000)
+    return () => clearTimeout(timer)
+  }, [phases.vote, load])
 
   // Keep the device copy in step with votes and submissions made here.
   useEffect(() => {
@@ -146,10 +158,10 @@ export default function GalleryView({ campaign, user }) {
   if (!entries) return <GallerySkeleton />
 
   const myEntry = entries.find((e) => e.mine)
-  const canSubmit = campaign.source === 'app' && campaign.allowSubmit && (!campaign.closed || myEntry)
-  const submitPanel = canSubmit && (
+  const submitPanel = (phases.submit !== 'off' || myEntry) && (
     <SubmitEntry
       campaign={campaign}
+      phases={phases}
       user={user}
       myEntry={myEntry}
       onSubmitted={({ votes, ...entry }) => setEntries((list) => [...list, entry])}
@@ -161,7 +173,13 @@ export default function GalleryView({ campaign, user }) {
       <>
         {submitPanel}
         <div className="empty">
-          <p>{canSubmit ? 'ยังไม่มีผลงาน เป็นคนแรกที่ส่งผลงานเลย!' : 'ยังไม่มีผลงานในกิจกรรมนี้'}</p>
+          <p>
+            {phases.submit === 'open'
+              ? 'ยังไม่มีผลงาน เป็นคนแรกที่ส่งผลงานเลย!'
+              : phases.submit === 'soon'
+                ? `เริ่มส่งภาพได้ ${fmtWhen(campaign.submitStartsAt)}`
+                : 'ยังไม่มีผลงานในกิจกรรมนี้'}
+          </p>
         </div>
       </>
     )
@@ -220,7 +238,8 @@ export default function GalleryView({ campaign, user }) {
               entry={openEntry}
               showCounts={showCounts}
               votedEntryId={votedEntryId}
-              closed={campaign.closed}
+              votePhase={phases.vote}
+              startsAt={campaign.startsAt}
               user={user}
               onClose={closeDetail}
               onVote={requestVote}

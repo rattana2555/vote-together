@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion'
 import Button from '../../components/Button.jsx'
 import ConfirmBox from '../../components/ConfirmBox.jsx'
 import CampaignEditor from './CampaignEditor.jsx'
+import { phasesOf } from '../../lib/phase.js'
 import CloseVotingButton from '../../components/CloseVotingButton.jsx'
 import { api } from '../../lib/api.js'
 import { linkProps } from '../../lib/router.js'
@@ -96,12 +97,17 @@ export default function Campaigns({ campaigns, reload }) {
                 <h3 title={c.title}>{c.title}</h3>
                 <div className="badges">
                   {c.published ? <span className="tag tag-live">แสดงอยู่</span> : <span className="tag">ซ่อนอยู่</span>}
-                  {c.closed && <span className="tag">ปิดโหวตแล้ว</span>}
+                  {phasesOf(c).vote === 'closed' && <span className="tag">ปิดโหวตแล้ว</span>}
+                  {phasesOf(c).vote === 'soon' && <span className="tag">ยังไม่เปิดโหวต</span>}
+                  {phasesOf(c).submit === 'open' && <span className="tag tag-live">เปิดรับภาพอยู่</span>}
                   <span className="tag tag-soft">{SOURCE_NAME[c.source]}</span>
                   <span className={`tag${c.resultsMode === 'always' ? ' tag-live' : ''}`}>ผลสด: {RESULT_MODE_LABEL[c.resultsMode || 'never']}</span>
                 </div>
               </div>
               <p className="campaign-meta">
+                {phasesOf(c).submit !== 'off' && c.submitStartsAt && `เปิดรับภาพ ${fmtDate(c.submitStartsAt)} · `}
+                {phasesOf(c).submit !== 'off' && c.submitEndsAt && `ปิดรับภาพ ${fmtDate(c.submitEndsAt)} · `}
+                {c.startsAt && `เปิดโหวต ${fmtDate(c.startsAt)} · `}
                 ปิดโหวต {fmtDate(c.endsAt)} · สร้างโดย {c.createdBy || '—'}
               </p>
               <div className="campaign-actions">

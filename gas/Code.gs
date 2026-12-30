@@ -13,7 +13,7 @@
  * ครั้งแรกหลัง push ให้กด Run ฟังก์ชัน setup() 1 ครั้งเพื่ออนุญาตสิทธิ์
  */
 
-const VER = 'v4.5'
+const VER = 'v4.6'
 
 const USERS_SHEET_ID = '1M6HdISsLN684qRWyQ73CA4AmUzmYtZaOlffDJXZZIXQ'
 const USERS_TAB = 'LINE_USERS'
@@ -34,7 +34,7 @@ const VOTES_TAB = 'VOTE_TOGETHER_VOTES'
 const VOTES_HEADER = ['เวลา', 'LINE userId', 'รหัสพนักงาน', 'ชื่อผู้โหวต', 'รหัสผลงาน', 'ชื่อผลงาน']
 
 const DATA_TABS = {
-  CAMPAIGNS: ['รหัสกิจกรรม', 'ชื่อกิจกรรม', 'คำโปรย', 'ปิดโหวต', 'โชว์คะแนน', 'แหล่งผลงาน', 'ลิงก์ชีท', 'สร้างเมื่อ', 'สร้างโดย', 'แสดงในหน้าโหวต', 'ลบแล้ว', 'พนักงานส่งผลงานเอง'],
+  CAMPAIGNS: ['รหัสกิจกรรม', 'ชื่อกิจกรรม', 'คำโปรย', 'ปิดโหวต', 'โชว์คะแนน', 'แหล่งผลงาน', 'ลิงก์ชีท', 'สร้างเมื่อ', 'สร้างโดย', 'แสดงในหน้าโหวต', 'ลบแล้ว', 'พนักงานส่งผลงานเอง', 'เริ่มโหวต', 'เปิดรับผลงาน', 'ปิดรับผลงาน'],
   ENTRIES: ['รหัสกิจกรรม', 'รหัสผลงาน', 'ชื่อผลงาน', 'เจ้าของผลงาน', 'รหัสรูป', 'กว้าง', 'สูง', 'เพิ่มเมื่อ', 'เพิ่มโดย', 'LINE userId ผู้ส่ง'],
   VOTES: ['รหัสกิจกรรม'].concat(VOTES_HEADER),
   ACCESS: ['LINE sub (แอปโหวต)', 'ชื่อ LINE', 'รูป LINE', 'รหัสพนักงานที่แจ้ง', 'สถานะ', 'ขอเมื่อ', 'จัดการโดย', 'จัดการเมื่อ'],
@@ -67,7 +67,8 @@ function doPost(e) {
   try {
     const fn = ACTIONS[body.action]
     if (!fn) return json(failure(404, 'NOT_FOUND', 'ไม่รู้จักคำสั่งนี้'))
-    return json(Object.assign({ ok: true, version: VER }, fn(body)))
+    // now: ให้หน้าเว็บนับเวลาเปิด/ปิดตามนาฬิกาเดียวกับระบบ แม้นาฬิกามือถือจะไม่ตรง
+    return json(Object.assign({ ok: true, version: VER, now: Date.now() }, fn(body)))
   } catch (err) {
     if (err && err.vt) return json(err.vt)
     console.error(err && err.stack ? err.stack : err)
@@ -110,7 +111,7 @@ const ACTIONS = {
       campaigns: list.length,
       published: list.filter((c) => c.published).length,
       // v4.5 รหัสกิจกรรมและสถานะ (ไม่มีข้อมูลส่วนตัว) ไว้ตรวจว่ากิจกรรมหายหรือแค่ซ่อน
-      list: list.map((c) => ({ id: c.id, source: c.source, published: c.published, closed: isClosed(c) })),
+      list: list.map((c) => ({ id: c.id, source: c.source, published: c.published, closed: isClosed(c), vote: votePhase(c), submit: submitPhase(c) })),
     }
   },
 
@@ -221,7 +222,7 @@ const ACTIONS = {
     const u = requireUser(body)
     const cfg = voterCampaign(body, u)
     if (cfg.source !== 'app' || !cfg.allowSubmit) throw vtError(403, 'SUBMIT_OFF', 'กิจกรรมนี้ยังไม่เปิดให้ส่งผลงาน')
-    if (isClosed(cfg)) throw vtError(403, 'CLOSED', 'ปิดกิจกรรมแล้ว ส่งผลงานไม่ได้')
+    requireSubmitOpen(cfg)
     const title = cleanSpaces(body.title).slice(0, 120)
     if (!title) throw vtError(400, 'BAD_TITLE', 'กรุณาตั้งชื่อผลงาน')
     const lock = LockService.getScriptLock()
@@ -248,6 +249,8 @@ const ACTIONS = {
     const cfg = voterCampaign(body, u)
     const entry = readEntries(cfg).find((e) => e.id === String(body.entryId))
     if (!entry || entry.by !== u.uid) throw vtError(404, 'ENTRY_NOT_FOUND', 'ไม่พบผลงานของคุณ')
+    // ลบหลังปิดรับผลงานแล้วจะส่งใหม่ไม่ได้ จึงไม่ให้ลบเอง (แอดมินยังลบให้ได้)
+    if (submitPhase(cfg) !== 'open') throw vtError(403, 'SUBMIT_CLOSED', 'ปิดรับผลงานแล้ว เปลี่ยนหรือลบผลงานไม่ได้')
     removeAppEntry(cfg, entry.id)
     return { entryId: entry.id }
   },
@@ -288,6 +291,7 @@ const ACTIONS = {
     const u = requireUser(body)
     const cfg = voterCampaign(body, u)
     if (isClosed(cfg)) throw vtError(403, 'CLOSED', 'ปิดรับโหวตแล้ว')
+    if (votePhase(cfg) === 'soon') throw vtError(403, 'VOTE_NOT_OPEN', 'ยังไม่เปิดโหวต เริ่มโหวตได้ ' + shortTime(cfg.startsAt))
     const entry = readEntries(cfg).find((e) => e.id === String(body.entryId))
     if (!entry) throw vtError(404, 'ENTRY_NOT_FOUND', 'ไม่พบผลงานนี้ อาจถูกลบออกไปแล้ว')
     if (entry.by && entry.by === u.uid) throw vtError(400, 'OWN_ENTRY', 'โหวตให้ผลงานของตัวเองไม่ได้ ลองเลือกผลงานของเพื่อน ๆ ดูนะ')
@@ -358,9 +362,14 @@ const ACTIONS = {
       createdBy: prev ? prev.createdBy : displayName(admin),
       published: prev ? prev.published : false,
       allowSubmit: c.source === 'app' && (c.allowSubmit !== undefined ? Boolean(c.allowSubmit) : Boolean(prev && prev.allowSubmit)),
+      // v4.6 หน้าเว็บรุ่นเก่าไม่ส่งช่องเหล่านี้มา = ใช้ค่าเดิม
+      startsAt: c.source === 'sheet' || c.source === 'app' ? keepTime(c, prev, 'startsAt') : '',
+      submitStartsAt: c.source === 'app' ? keepTime(c, prev, 'submitStartsAt') : '',
+      submitEndsAt: c.source === 'app' ? keepTime(c, prev, 'submitEndsAt') : '',
     }
     if (!next.title) throw vtError(400, 'BAD_TITLE', 'กรุณาใส่ชื่อกิจกรรม')
     if (next.endsAt && isNaN(new Date(next.endsAt).getTime())) throw vtError(400, 'BAD_DATE', 'วันปิดโหวตไม่ถูกต้อง')
+    checkSchedule(next)
     if (prev && (prev.source !== next.source || prev.sheetUrl !== next.sheetUrl) && (readVotes(prev).length || readResponses(prev).length)) {
       throw vtError(409, 'HAS_VOTES', 'กิจกรรมนี้มีคนโหวต/ตอบแล้ว เปลี่ยนประเภทไม่ได้ ให้สร้างกิจกรรมใหม่แทน')
     }
@@ -390,12 +399,14 @@ const ACTIONS = {
     return { campaignId: cfg.id }
   },
 
-  // ปิดโหวตทันที = ตั้งวันปิดเป็นตอนนี้ · เปิดอีกครั้ง = ล้างวันปิด
+  // ปิดโหวตทันที = ตั้งวันปิดเป็นตอนนี้ · เปิด = ล้างเวลาที่ขวางอยู่ (วันปิดที่ผ่านแล้ว / เวลาเริ่มที่ยังไม่ถึง) เวลาอื่นคงไว้
   setClosed: (body) => {
     requireAdmin(body)
     const cfg = campaignById(body.campaignId)
-    const endsAt = body.closed ? new Date(Date.now() - 1000).toISOString() : ''
-    writeCampaign(Object.assign({}, cfg, { endsAt: endsAt }))
+    const times = body.closed
+      ? { endsAt: new Date(Date.now() - 1000).toISOString() }
+      : { endsAt: isClosed(cfg) ? '' : cfg.endsAt, startsAt: isFuture(cfg.startsAt) ? '' : cfg.startsAt }
+    writeCampaign(Object.assign({}, cfg, times))
     CacheService.getScriptCache().remove('live:' + cfg.id)
     return { campaign: publicCampaign(campaignById(cfg.id)) }
   },
@@ -452,7 +463,13 @@ const ACTIONS = {
     requireAdmin(body)
     const cfg = campaignById(body.campaignId)
     if (cfg.source !== 'app') throw vtError(400, 'WRONG_SOURCE', 'ใช้ได้กับกิจกรรมโหวตภาพแบบอัปโหลดในแอปเท่านั้น')
-    writeCampaign(Object.assign({}, cfg, { allowSubmit: Boolean(body.allowSubmit) }))
+    const next = { allowSubmit: Boolean(body.allowSubmit) }
+    if (next.allowSubmit) {
+      // กดเปิดรับเอง = เปิดเดี๋ยวนี้ จึงล้างเวลาที่ขวางอยู่
+      if (isFuture(cfg.submitStartsAt)) next.submitStartsAt = ''
+      if (isPast(cfg.submitEndsAt)) next.submitEndsAt = ''
+    }
+    writeCampaign(Object.assign({}, cfg, next))
     return { campaign: publicCampaign(campaignById(cfg.id)) }
   },
 
@@ -947,6 +964,8 @@ function dataBook() {
   Object.keys(DATA_TABS).forEach((name) => {
     const existing = ss.getSheetByName(name)
     if (existing && existing.getLastColumn() < DATA_TABS[name].length) {
+      const missing = DATA_TABS[name].length - existing.getMaxColumns()
+      if (missing > 0) existing.insertColumnsAfter(existing.getMaxColumns(), missing)
       existing.getRange(1, 1, 1, DATA_TABS[name].length).setNumberFormat('@').setValues([DATA_TABS[name]]).setFontWeight('bold')
     }
     if (existing) return
@@ -992,7 +1011,7 @@ function newId(prefix) {
 
 function listCampaigns() {
   const cache = CacheService.getScriptCache()
-  const hit = cache.get('campaigns5')
+  const hit = cache.get('campaigns6')
   if (hit) return JSON.parse(hit)
 
   let rows = readDataTab('CAMPAIGNS')
@@ -1022,21 +1041,24 @@ function listCampaigns() {
       published: r[9] ? r[9] === 'yes' : r[0] === legacyActive,
       deleted: r[10] === 'yes',
       allowSubmit: r[11] === 'yes',
+      startsAt: r[12] || '',
+      submitStartsAt: r[13] || '',
+      submitEndsAt: r[14] || '',
     }))
     .filter((c) => !c.deleted)
     .reverse()
-  cache.put('campaigns5', JSON.stringify(list), 120)
+  cache.put('campaigns6', JSON.stringify(list), 120)
   return list
 }
 
 function writeCampaign(c) {
-  const row = [c.id, c.title, c.subtitle, c.endsAt, c.resultsMode || (c.showCounts ? 'always' : 'never'), c.source, c.sheetUrl || '', c.createdAt, c.createdBy, c.published ? 'yes' : 'no', c.deleted ? 'yes' : '', c.allowSubmit ? 'yes' : '']
+  const row = [c.id, c.title, c.subtitle, c.endsAt, c.resultsMode || (c.showCounts ? 'always' : 'never'), c.source, c.sheetUrl || '', c.createdAt, c.createdBy, c.published ? 'yes' : 'no', c.deleted ? 'yes' : '', c.allowSubmit ? 'yes' : '', c.startsAt || '', c.submitStartsAt || '', c.submitEndsAt || '']
   const sh = dataBook().getSheetByName('CAMPAIGNS')
   const ids = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, 1).getDisplayValues().map((r) => r[0]) : []
   const at = ids.indexOf(c.id)
   if (at === -1) appendDataRow('CAMPAIGNS', row)
   else sh.getRange(at + 2, 1, 1, row.length).setNumberFormat('@').setValues([row.map(String)])
-  CacheService.getScriptCache().remove('campaigns5')
+  CacheService.getScriptCache().remove('campaigns6')
 }
 
 function campaignById(id) {
@@ -1105,11 +1127,60 @@ function publicCampaign(cfg) {
     source: cfg.source,
     published: Boolean(cfg.published),
     allowSubmit: Boolean(cfg.allowSubmit),
+    startsAt: cfg.startsAt || null,
+    submitStartsAt: cfg.submitStartsAt || null,
+    submitEndsAt: cfg.submitEndsAt || null,
     closed: isClosed(cfg),
   }
 }
 
-const isClosed = (cfg) => Boolean(cfg.endsAt) && Date.now() > new Date(cfg.endsAt).getTime()
+const isPast = (iso) => Boolean(iso) && Date.now() > new Date(iso).getTime()
+const isFuture = (iso) => Boolean(iso) && Date.now() < new Date(iso).getTime()
+const isClosed = (cfg) => isPast(cfg.endsAt)
+
+/* v4.6 ช่วงส่งผลงานกับช่วงโหวตตั้งเวลาแยกกัน (src/lib/phase.js ใช้กติกาเดียวกัน)
+   - ไม่ตั้งเวลาเริ่ม = เปิดทันที · ไม่ตั้งเวลาปิดรับผลงาน = ปิดพร้อมโหวต · ปิดโหวตแล้วส่งผลงานไม่ได้เสมอ */
+function votePhase(cfg) {
+  return isClosed(cfg) ? 'closed' : isFuture(cfg.startsAt) ? 'soon' : 'open'
+}
+
+function submitPhase(cfg) {
+  if (cfg.source !== 'app' || !cfg.allowSubmit) return 'off'
+  if (isClosed(cfg) || isPast(cfg.submitEndsAt)) return 'closed'
+  return isFuture(cfg.submitStartsAt) ? 'soon' : 'open'
+}
+
+function requireSubmitOpen(cfg) {
+  const phase = submitPhase(cfg)
+  if (phase === 'soon') throw vtError(403, 'SUBMIT_NOT_OPEN', 'ยังไม่เปิดรับผลงาน เริ่มส่งได้ ' + shortTime(cfg.submitStartsAt))
+  if (phase !== 'open') throw vtError(403, 'CLOSED', 'ปิดรับผลงานแล้ว')
+}
+
+function shortTime(iso) {
+  return Utilities.formatDate(new Date(iso), 'Asia/Bangkok', 'd/M HH:mm') + ' น.'
+}
+
+function keepTime(c, prev, key) {
+  return c[key] !== undefined ? String(c[key] || '').trim() : (prev && prev[key]) || ''
+}
+
+function checkSchedule(c) {
+  const at = (k) => (c[k] ? new Date(c[k]).getTime() : null)
+  const labels = { startsAt: 'เวลาเริ่มโหวต', submitStartsAt: 'เวลาเปิดรับผลงาน', submitEndsAt: 'เวลาปิดรับผลงาน' }
+  Object.keys(labels).forEach((k) => {
+    if (c[k] && isNaN(at(k))) throw vtError(400, 'BAD_DATE', labels[k] + 'ไม่ถูกต้อง')
+  })
+  if (isClosed(c)) return // ปิดไปแล้ว: ไม่ให้เวลาเก่าขวางการแก้ชื่อหรือคำโปรย
+  const before = (a, b, message) => {
+    if (at(a) !== null && at(b) !== null && at(a) >= at(b)) throw vtError(400, 'BAD_SCHEDULE', message)
+  }
+  before('startsAt', 'endsAt', 'เวลาเริ่มโหวตต้องอยู่ก่อนเวลาปิดโหวต')
+  before('submitStartsAt', 'submitEndsAt', 'เวลาเปิดรับผลงานต้องอยู่ก่อนเวลาปิดรับผลงาน')
+  before('submitStartsAt', 'endsAt', 'เวลาเปิดรับผลงานต้องอยู่ก่อนเวลาปิดโหวต')
+  if (at('submitEndsAt') !== null && at('endsAt') !== null && at('submitEndsAt') > at('endsAt')) {
+    throw vtError(400, 'BAD_SCHEDULE', 'เวลาปิดรับผลงานต้องไม่ช้ากว่าเวลาปิดโหวต')
+  }
+}
 
 /* ───────────── entries ───────────── */
 

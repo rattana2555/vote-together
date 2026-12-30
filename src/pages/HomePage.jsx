@@ -5,15 +5,17 @@ import Button from '../components/Button.jsx'
 import { fetchCampaigns, prefetchGallery, readCached, rememberCampaign } from '../lib/dataCache.js'
 import { ENV } from '../config.js'
 import { linkProps } from '../lib/router.js'
+import { fmtWhen, phasesOf } from '../lib/phase.js'
 import { easeOut, page } from '../lib/motion.js'
 import { useSession } from '../state/session.jsx'
 
 export const SOURCE_LABEL = { app: 'โหวตภาพ', sheet: 'โหวตภาพ', form: 'แบบสอบถาม' }
 
-export const fmtDeadline = (c) =>
-  c.endsAt
-    ? `${c.closed ? 'ปิดแล้วเมื่อ' : 'ปิด'} ${new Date(c.endsAt).toLocaleString('th-TH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`
-    : 'ยังไม่กำหนดวันปิด'
+export const fmtDeadline = (c) => {
+  const { vote } = phasesOf(c)
+  if (vote === 'soon') return `เริ่มโหวต ${fmtWhen(c.startsAt)}`
+  return c.endsAt ? `${vote === 'closed' ? 'ปิดแล้วเมื่อ' : 'ปิด'} ${fmtWhen(c.endsAt)}` : 'ยังไม่กำหนดวันปิด'
+}
 
 function TypeIcon({ source }) {
   return source === 'form' ? (
@@ -116,6 +118,7 @@ export default function HomePage() {
               {c.done === true && <span className="tag tag-live">ร่วมแล้ว ✓</span>}
               {c.done === false && !c.closed && <span className="tag tag-soft">ยังไม่ได้ร่วม</span>}
               {c.closed && <span className="tag">ปิดแล้ว</span>}
+              {phasesOf(c).submit === 'open' && <span className="tag tag-soft">เปิดรับภาพ</span>}
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="M9 6l6 6-6 6" />
               </svg>

@@ -15,6 +15,7 @@ class Sheet {
   constructor(name) { this.name = name; this.rows = [] }
   getName() { return this.name }
   getLastRow() { return this.rows.length }
+  getMaxColumns() { return 26 }
   getLastColumn() { return this.rows.reduce((m, r) => Math.max(m, r.length), 0) }
   setFrozenRows() {}
   deleteRow(n) { this.rows.splice(n - 1, 1) }
@@ -142,7 +143,7 @@ cache.clear()
 request('me', { token: admin }) // employee list back in the cache, so only the data sheet is opened below
 failOpens = 1
 ok(request('campaigns', { token: admin }), 'one refusal is retried')
-cache.delete('campaigns5')
+cache.delete('campaigns6')
 failOpens = 99
 const refused = request('campaigns', { token: admin })
 assert.equal(refused.code, 'BUSY'); assert.equal(refused.status, 503)

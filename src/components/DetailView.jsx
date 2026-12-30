@@ -2,9 +2,10 @@ import { useEffect } from 'react'
 import { motion } from 'framer-motion'
 import Button from './Button.jsx'
 import DriveImg, { ratio, ratioNum } from './DriveImg.jsx'
+import { fmtWhen } from '../lib/phase.js'
 import { softSpring, spring } from '../lib/motion.js'
 
-export default function DetailView({ entry, showCounts, votedEntryId, closed, user, onClose, onVote }) {
+export default function DetailView({ entry, showCounts, votedEntryId, votePhase, startsAt, user, onClose, onVote }) {
   useEffect(() => {
     const onKey = (e) => e.key === 'Escape' && onClose()
     addEventListener('keydown', onKey)
@@ -23,7 +24,8 @@ export default function DetailView({ entry, showCounts, votedEntryId, closed, us
   if (isMine) action = <div className="vote-done">คุณโหวตผลงานนี้แล้ว</div>
   else if (entry.mine) action = <p className="vote-note">นี่คือผลงานของคุณ โหวตให้ตัวเองไม่ได้ ลองดูผลงานของเพื่อน ๆ นะ</p>
   else if (hasVoted) action = <p className="vote-note">คุณใช้สิทธิ์โหวตไปแล้วในกิจกรรมนี้</p>
-  else if (closed) action = <p className="vote-note">ปิดรับโหวตแล้ว</p>
+  else if (votePhase === 'closed') action = <p className="vote-note">ปิดรับโหวตแล้ว</p>
+  else if (votePhase === 'soon') action = <p className="vote-note">ยังไม่เปิดโหวต · เริ่ม {fmtWhen(startsAt)}</p>
   else
     action = (
       <Button size="lg" className="btn-block" onClick={() => onVote(entry.id)}>

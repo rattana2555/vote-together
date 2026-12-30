@@ -5,29 +5,33 @@ import GalleryView from '../components/GalleryView.jsx'
 import FormView from '../components/FormView.jsx'
 import AdminResultsNotice from '../components/AdminResultsNotice.jsx'
 import CloseVotingButton from '../components/CloseVotingButton.jsx'
+import PhaseBar from '../components/PhaseBar.jsx'
 import { GallerySkeleton } from '../components/Skeleton.jsx'
 import { api } from '../lib/api.js'
 import { cachedCampaign, fetchCampaign, fetchEntries, rememberCampaign } from '../lib/dataCache.js'
 import { isLoginConfigured } from '../config.js'
 import { linkProps, navigate } from '../lib/router.js'
 import { page, rise, stagger } from '../lib/motion.js'
+import { usePhases } from '../lib/usePhases.js'
 import { useSession } from '../state/session.jsx'
 import { SOURCE_LABEL, fmtDeadline } from './HomePage.jsx'
 
-function AllowSubmitToggle({ campaign, onChange }) {
+const VOTE_LABEL = { soon: 'ยังไม่เปิดโหวต', open: 'กำลังเปิดรับโหวต', closed: 'ปิดรับโหวตแล้ว' }
+
+function AllowSubmitToggle({ campaign, open, onChange }) {
   const [busy, setBusy] = useState(false)
   const toggle = async () => {
     setBusy(true)
     try {
-      onChange(await api.setAllowSubmit(campaign.id, !campaign.allowSubmit))
+      onChange(await api.setAllowSubmit(campaign.id, !open))
     } finally {
       setBusy(false)
     }
   }
   return (
-    <Button size="sm" variant={campaign.allowSubmit ? 'ghost' : 'primary'} onClick={toggle} disabled={busy}>
+    <Button size="sm" variant={open ? 'ghost' : 'primary'} onClick={toggle} disabled={busy}>
       {busy ? <span className="spinner" aria-hidden="true" /> : null}
-      {campaign.allowSubmit ? 'ปิดรับผลงานจากพนักงาน' : 'เปิดให้พนักงานส่งผลงานเอง'}
+      {open ? 'ปิดรับผลงานจากพนักงาน' : 'เปิดให้พนักงานส่งผลงานเอง'}
     </Button>
   )
 }
@@ -36,6 +40,7 @@ export default function CampaignPage({ id }) {
   const { user, ready, login } = useSession()
   const [campaign, setCampaignState] = useState(() => cachedCampaign(id))
   const [error, setError] = useState('')
+  const phases = usePhases(campaign)
   const setCampaign = (c) => {
     rememberCampaign(c)
     setCampaignState(c)
@@ -93,16 +98,19 @@ export default function CampaignPage({ id }) {
       <>
         {user.role === 'admin' && (
           <div className="admin-bar">
-            <span className={`tag ${campaign.closed ? '' : 'tag-live'}`}>{campaign.closed ? 'ปิดรับโหวตแล้ว' : 'กำลังเปิดรับโหวต'}</span>
+            <span className={`tag ${phases.vote === 'open' ? 'tag-live' : ''}`}>{VOTE_LABEL[phases.vote]}</span>
             <CloseVotingButton campaign={campaign} onChange={setCampaign} />
-            {campaign.source === 'app' && <AllowSubmitToggle campaign={campaign} onChange={setCampaign} />}
+            {campaign.source === 'app' && phases.vote !== 'closed' && (
+              <AllowSubmitToggle campaign={campaign} open={phases.submit === 'open'} onChange={setCampaign} />
+            )}
           </div>
         )}
         {user.role === 'admin' && <AdminResultsNotice campaign={campaign} onChange={setCampaign} />}
+        <PhaseBar campaign={campaign} phases={phases} />
         {campaign.source === 'form' ? (
           <FormView key={`${campaign.resultsMode}-${campaign.closed}`} campaign={campaign} />
         ) : (
-          <GalleryView key={`${campaign.resultsMode}-${campaign.closed}-${campaign.allowSubmit}`} campaign={campaign} user={user} />
+          <GalleryView key={`${campaign.resultsMode}-${campaign.closed}-${campaign.allowSubmit}`} campaign={campaign} phases={phases} user={user} />
         )}
       </>
     )

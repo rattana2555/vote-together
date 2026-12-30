@@ -1,6 +1,7 @@
 // Dev-only mock backend. Loaded by vite.config.js when VITE_MOCK=1 (see .env.development).
 // It mirrors the action contract of gas/Code.gs so the UI can be exercised end to end,
 // including a stand-in for the LIFF login round trip.
+import { phasesOf } from '../src/lib/phase.js'
 import { randomBytes } from 'node:crypto'
 
 const SHAPES = [
@@ -138,10 +139,12 @@ const detected = (c) => ({
   columns: { title: 'ชื่อภาพ สโลแกน แคปชั่น', fullName: 'ชื่อจริง - นามสกุล', nick: 'ชื่อเล่น', image: 'อัพโหลดภาพถ่ายในชุดฮาโลวีน' },
 })
 const isClosed = (c) => Boolean(c.endsAt) && Date.now() > new Date(c.endsAt).getTime()
+const TIMES = ['startsAt', 'submitStartsAt', 'submitEndsAt']
+const future = (t) => Boolean(t) && Date.now() < new Date(t).getTime()
 const votesOf = (c) => votes.filter((v) => v.campaignId === c.id)
 const responsesOf = (c) => responses.filter((r) => r.campaignId === c.id)
 const countOf = (c, id) => votesOf(c).filter((v) => v.entryId === id).length
-const pub = (c) => ({ allowSubmit: Boolean(c.allowSubmit), id: c.id, title: c.title, subtitle: c.subtitle, endsAt: c.endsAt || null, showCounts: c.resultsMode === 'always', resultsMode: c.resultsMode, source: c.source, published: c.published, closed: isClosed(c) })
+const pub = (c) => ({ ...Object.fromEntries(TIMES.map((k) => [k, c[k] || null])), allowSubmit: Boolean(c.allowSubmit), id: c.id, title: c.title, subtitle: c.subtitle, endsAt: c.endsAt || null, showCounts: c.resultsMode === 'always', resultsMode: c.resultsMode, source: c.source, published: c.published, closed: isClosed(c) })
 const visible = (c, u, participated) => isAdmin(u) || c.resultsMode === 'always' || (c.resultsMode === 'afterVote' && participated) || (c.resultsMode === 'afterClose' && isClosed(c))
 const live = (c) =>
   c.source === 'form'
@@ -343,6 +346,7 @@ const actions = {
     const c = voterCampaign(b, u)
     if (b.mockFail) throw new Fail(503, 'BUSY', 'ระบบบันทึกคะแนนไม่สำเร็จ กรุณาลองอีกครั้ง')
     if (isClosed(c)) throw new Fail(403, 'CLOSED', 'ปิดรับโหวตแล้ว')
+    if (phasesOf(c).vote === 'soon') throw new Fail(403, 'VOTE_NOT_OPEN', 'ยังไม่เปิดโหวต')
     const entry = c.entries.find((e) => e.id === b.entryId)
     if (!entry) throw new Fail(404, 'ENTRY_NOT_FOUND', 'ไม่พบผลงานนี้')
     if (entry.by && entry.by === u.uid) throw new Fail(400, 'OWN_ENTRY', 'โหวตให้ผลงานของตัวเองไม่ได้ ลองเลือกผลงานของเพื่อน ๆ ดูนะ')
@@ -354,7 +358,8 @@ const actions = {
   submitEntry: async (b, u) => {
     const c = voterCampaign(b, u)
     if (c.source !== 'app' || !c.allowSubmit) throw new Fail(403, 'SUBMIT_OFF', 'กิจกรรมนี้ยังไม่เปิดให้ส่งผลงาน')
-    if (isClosed(c)) throw new Fail(403, 'CLOSED', 'ปิดกิจกรรมแล้ว ส่งผลงานไม่ได้')
+    if (phasesOf(c).submit === 'soon') throw new Fail(403, 'SUBMIT_NOT_OPEN', 'ยังไม่เปิดรับผลงาน')
+    if (phasesOf(c).submit !== 'open') throw new Fail(403, 'CLOSED', 'ปิดรับผลงานแล้ว')
     if (!String(b.title || '').trim()) throw new Fail(400, 'BAD_TITLE', 'กรุณาตั้งชื่อผลงาน')
     if (c.entries.some((e) => e.by === u.uid)) throw new Fail(409, 'ALREADY_SUBMITTED', 'คุณส่งผลงานในกิจกรรมนี้แล้ว (ลบผลงานเดิมก่อนถ้าต้องการส่งใหม่)')
     if (!/^data:image\/(jpeg|png|webp);base64,/.test(b.image || '')) throw new Fail(400, 'BAD_IMAGE', 'ไฟล์รูปไม่ถูกต้อง รองรับ JPG, PNG, WEBP')
@@ -370,6 +375,7 @@ const actions = {
     const c = voterCampaign(b, u)
     const e = c.entries.find((x) => x.id === b.entryId)
     if (!e || e.by !== u.uid) throw new Fail(404, 'ENTRY_NOT_FOUND', 'ไม่พบผลงานของคุณ')
+    if (phasesOf(c).submit !== 'open') throw new Fail(403, 'SUBMIT_CLOSED', 'ปิดรับผลงานแล้ว เปลี่ยนหรือลบผลงานไม่ได้')
     if (votesOf(c).some((v) => v.entryId === e.id)) throw new Fail(409, 'HAS_VOTES', 'ผลงานนี้มีคนโหวตแล้ว ลบไม่ได้')
     c.entries = c.entries.filter((x) => x.id !== e.id)
     return { entryId: e.id }
@@ -464,6 +470,7 @@ const actions = {
       title: x.title.trim(),
       subtitle: String(x.subtitle || '').trim(),
       endsAt: x.endsAt || '',
+      ...Object.fromEntries(TIMES.map((k) => [k, x[k] || ''])),
       resultsMode: ['never', 'always', 'afterVote', 'afterClose'].includes(x.resultsMode) ? x.resultsMode : 'never',
       source,
       sheetUrl: source === 'sheet' ? x.sheetUrl : '',
@@ -488,12 +495,18 @@ const actions = {
     requireAdmin(u)
     const c = byId(b.campaignId)
     c.allowSubmit = Boolean(b.allowSubmit)
+    if (c.allowSubmit && future(c.submitStartsAt)) c.submitStartsAt = ''
+    if (c.allowSubmit && c.submitEndsAt && !future(c.submitEndsAt)) c.submitEndsAt = ''
     return { campaign: pub(c) }
   },
   setClosed: (b, u) => {
     requireAdmin(u)
     const c = byId(b.campaignId)
-    c.endsAt = b.closed ? new Date(Date.now() - 1000).toISOString() : ''
+    if (b.closed) c.endsAt = new Date(Date.now() - 1000).toISOString()
+    else {
+      if (isClosed(c)) c.endsAt = ''
+      if (future(c.startsAt)) c.startsAt = ''
+    }
     return { campaign: pub(c) }
   },
   setResultsMode: (b, u) => {
@@ -582,7 +595,7 @@ export default function mockBackend() {
           if (!PUBLIC.has(body.action) && !OPTIONAL_USER.has(body.action) && !user) {
             throw new Fail(401, 'SESSION_EXPIRED', 'กรุณาเข้าสู่ระบบด้วย LINE อีกครั้ง')
           }
-          return send(res, 200, { ok: true, version: 'mock', ...(await fn(body, user)) })
+          return send(res, 200, { ok: true, version: 'mock', now: Date.now(), ...(await fn(body, user)) })
         } catch (err) {
           return send(res, 200, err.body || { ok: false, status: 500, code: 'SERVER_ERROR', message: String(err) })
         }

@@ -6,10 +6,11 @@ import DriveImg from './DriveImg.jsx'
 import { api } from '../lib/api.js'
 import { primeImage } from '../lib/images.js'
 import { resizeImage } from '../lib/resize.js'
+import { fmtWhen } from '../lib/phase.js'
 import { shake, spring } from '../lib/motion.js'
 
 // Employees enter their own photo (one per person). Owner name comes from their login.
-export default function SubmitEntry({ campaign, user, myEntry, onSubmitted, onRemoved }) {
+export default function SubmitEntry({ campaign, phases, user, myEntry, onSubmitted, onRemoved }) {
   const [open, setOpen] = useState(false)
   const [file, setFile] = useState(null)
   const [preview, setPreview] = useState('')
@@ -19,6 +20,7 @@ export default function SubmitEntry({ campaign, user, myEntry, onSubmitted, onRe
   const [errKey, setErrKey] = useState(0)
   const [confirmRemove, setConfirmRemove] = useState(false)
   const pickRef = useRef(null)
+  const accepting = phases.submit === 'open'
 
   useEffect(() => () => preview && URL.revokeObjectURL(preview), [preview])
 
@@ -74,11 +76,15 @@ export default function SubmitEntry({ campaign, user, myEntry, onSubmitted, onRe
           </span>
           <div>
             <b>ผลงานของคุณ: {myEntry.title}</b>
-            <span>ส่งเข้ากิจกรรมแล้ว · เพื่อน ๆ โหวตให้ได้เลย</span>
+            <span>
+              ส่งเข้ากิจกรรมแล้ว
+              {phases.vote === 'open' && ' · เพื่อน ๆ โหวตให้ได้เลย'}
+              {phases.vote === 'soon' && ` · เริ่มโหวต ${fmtWhen(campaign.startsAt)}`}
+            </span>
             {error && <span className="form-error">{error}</span>}
           </div>
         </div>
-        {!campaign.closed && (
+        {accepting && (
           <button type="button" className="link-danger" onClick={() => setConfirmRemove(true)}>
             ลบเพื่อส่งใหม่
           </button>
@@ -101,6 +107,9 @@ export default function SubmitEntry({ campaign, user, myEntry, onSubmitted, onRe
       </div>
     )
   }
+
+  // Someone filling in the form when time runs out keeps it on screen with the reason.
+  if (!accepting && !open) return null
 
   return (
     <div className="submit-panel">
@@ -136,6 +145,7 @@ export default function SubmitEntry({ campaign, user, myEntry, onSubmitted, onRe
             </label>
             <p className="submit-owner">เจ้าของผลงาน: {user.display}</p>
             <AnimatePresence>
+              {!accepting && state !== 'sending' && !error && <p className="form-error">ปิดรับผลงานแล้ว</p>}
               {error && (
                 <motion.p key={errKey} className="form-error" role="alert" initial={{ opacity: 0 }} animate={{ opacity: 1, ...shake }} exit={{ opacity: 0 }}>
                   {error}
@@ -146,7 +156,7 @@ export default function SubmitEntry({ campaign, user, myEntry, onSubmitted, onRe
               <Button variant="ghost" onClick={() => setOpen(false)} disabled={state === 'sending'}>
                 ยกเลิก
               </Button>
-              <Button type="submit" disabled={state === 'sending' || !file || !title.trim()}>
+              <Button type="submit" disabled={state === 'sending' || !accepting || !file || !title.trim()}>
                 {state === 'sending' ? (
                   <>
                     <span className="spinner" aria-hidden="true" /> กำลังส่ง…

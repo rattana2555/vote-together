@@ -245,7 +245,10 @@ export default function CampaignEditor({ initial, onBack, onSaved }) {
   const [form, setForm] = useState(() => ({
     title: initial.title || '',
     subtitle: initial.subtitle || '',
+    startsAt: toLocalInput(initial.startsAt),
     endsAt: toLocalInput(initial.endsAt),
+    submitStartsAt: toLocalInput(initial.submitStartsAt),
+    submitEndsAt: toLocalInput(initial.submitEndsAt),
     resultsMode: initial.resultsMode || (initial.showCounts ? 'always' : initial.id ? 'never' : 'afterVote'),
     source: initial.source || 'form',
     sheetUrl: initial.sheetUrl || '',
@@ -276,7 +279,14 @@ export default function CampaignEditor({ initial, onBack, onSaved }) {
     setState('saving')
     setError('')
     try {
-      const d = await api.saveCampaign({ ...form, id: initial.id, endsAt: fromLocalInput(form.endsAt) })
+      const d = await api.saveCampaign({
+        ...form,
+        id: initial.id,
+        startsAt: fromLocalInput(form.startsAt),
+        endsAt: fromLocalInput(form.endsAt),
+        submitStartsAt: fromLocalInput(form.submitStartsAt),
+        submitEndsAt: fromLocalInput(form.submitEndsAt),
+      })
       setDetected(d.detected)
       setState('saved')
       onSaved(d.campaign)
@@ -329,10 +339,12 @@ export default function CampaignEditor({ initial, onBack, onSaved }) {
           <span>ชื่อกิจกรรม</span>
           <input required value={form.title} onChange={set('title')} placeholder="เช่น ประกวดภาพปีใหม่ 2027" />
         </label>
-        <label className="field">
-          <span>ปิดโหวต (เว้นว่าง = ยังไม่กำหนด)</span>
-          <input type="datetime-local" value={form.endsAt} onChange={set('endsAt')} />
-        </label>
+        {form.source === 'form' && (
+          <label className="field">
+            <span>ปิดรับคำตอบ (เว้นว่าง = ยังไม่กำหนด)</span>
+            <input type="datetime-local" value={form.endsAt} onChange={set('endsAt')} />
+          </label>
+        )}
         <label className="field field-wide">
           <span>คำโปรย</span>
           <input value={form.subtitle} onChange={set('subtitle')} placeholder="เช่น โหวตภาพที่ชอบที่สุด เลือกได้ 1 ภาพ" />
@@ -344,10 +356,40 @@ export default function CampaignEditor({ initial, onBack, onSaved }) {
           </label>
         )}
         {form.source === 'app' && (
-          <label className="check field-wide">
-            <input type="checkbox" checked={form.allowSubmit} onChange={set('allowSubmit')} />
-            <span>เปิดให้พนักงานส่งผลงานเองในแอป (คนละ 1 ภาพ ชื่อเจ้าของผลงานใส่ให้อัตโนมัติ · โหวตผลงานตัวเองไม่ได้)</span>
-          </label>
+          <div className="schedule field-wide">
+            <b>ช่วงส่งภาพเข้าประกวด</b>
+            <label className="check">
+              <input type="checkbox" checked={form.allowSubmit} onChange={set('allowSubmit')} />
+              <span>เปิดให้พนักงานส่งผลงานเองในแอป (คนละ 1 ภาพ ชื่อเจ้าของผลงานใส่ให้อัตโนมัติ · โหวตผลงานตัวเองไม่ได้)</span>
+            </label>
+            {(form.allowSubmit || form.submitStartsAt || form.submitEndsAt) && (
+              <div className="schedule-times">
+                <label className="field">
+                  <span>เปิดรับภาพ (เว้นว่าง = เปิดทันที)</span>
+                  <input type="datetime-local" value={form.submitStartsAt} onChange={set('submitStartsAt')} />
+                </label>
+                <label className="field">
+                  <span>ปิดรับภาพ (เว้นว่าง = ปิดพร้อมโหวต)</span>
+                  <input type="datetime-local" value={form.submitEndsAt} onChange={set('submitEndsAt')} />
+                </label>
+              </div>
+            )}
+          </div>
+        )}
+        {form.source !== 'form' && (
+          <div className="schedule field-wide">
+            <b>ช่วงโหวต</b>
+            <div className="schedule-times">
+              <label className="field">
+                <span>เปิดโหวต (เว้นว่าง = เปิดทันที)</span>
+                <input type="datetime-local" value={form.startsAt} onChange={set('startsAt')} />
+              </label>
+              <label className="field">
+                <span>ปิดโหวต (เว้นว่าง = ยังไม่กำหนด)</span>
+                <input type="datetime-local" value={form.endsAt} onChange={set('endsAt')} />
+              </label>
+            </div>
+          </div>
         )}
         <div className="field field-wide">
           <span className="field-label">ผู้โหวตเห็นผลคะแนนสดเมื่อไหร่ (แอดมินเห็นเสมอ)</span>

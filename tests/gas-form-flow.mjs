@@ -5,11 +5,13 @@
 import fs from 'node:fs'
 import vm from 'node:vm'
 import assert from 'node:assert/strict'
+import { phasesOf } from '../src/lib/phase.js'
 
 class Sheet {
   constructor(name) { this.name = name; this.rows = [] }
   getName() { return this.name }
   getLastRow() { return this.rows.length }
+  getMaxColumns() { return 26 }
   getLastColumn() { return this.rows.reduce((m, r) => Math.max(m, r.length), 0) }
   setFrozenRows() {}
   deleteRow(n) { this.rows.splice(n - 1, 1) }
@@ -142,5 +144,67 @@ const wrong = call('resolveAccess', 'admin', { sub: 'Ustranger', approve: true, 
 assert.equal(wrong.code, 'CHECK_MATCH')
 ok(call('resolveAccess', 'admin', { sub: 'Ustranger', approve: true, empId: '70001' }), 'approve matching employee')
 assert.equal(sandbox.PropertiesService.getScriptProperties().getProperty('link:Ustranger'), 'Uvoter')
+
+// 8. submissions and voting open and close on their own times (v4.6)
+Object.assign(sandbox, { saveUpload: () => ({ getId: () => 'file' + ++files }), DriveApp: { getFileById: () => ({ setTrashed() {} }) } })
+let files = 0
+let ids = 0
+sandbox.newId = (prefix) => prefix + 'test' + ++ids // real ids are per second + random; this test makes many within one second
+const at = (min) => new Date(Date.now() + min * 60000).toISOString()
+const make = (extra) => {
+  const c = ok(call('saveCampaign', 'admin', { campaign: { title: 'ประกวดชุด', source: 'app', allowSubmit: true, endsAt: at(120), ...extra } }), 'save contest').campaign
+  ok(call('setPublished', 'admin', { campaignId: c.id, published: true }), 'publish contest')
+  dropCache()
+  return c
+}
+const edit = (c, extra) => call('saveCampaign', 'admin', { campaign: { id: c.id, title: 'ประกวดชุด', source: 'app', ...extra } })
+const enter = (who, c) => call('submitEntry', who, { campaignId: c.id, title: 'ชุดของฉัน', image: 'x' })
+const seen = (c) => { dropCache(); return ok(call('campaign', 'voter', { campaignId: c.id }), 'campaign').campaign }
+
+// 8a. sending first, voting later
+const later = make({ startsAt: at(60), submitEndsAt: at(60) })
+const sentEntry = ok(enter('other', later), 'submit while voting has not started').entry
+assert.equal(call('vote', 'voter', { campaignId: later.id, entryId: sentEntry.id }).code, 'VOTE_NOT_OPEN')
+assert.equal(seen(later).startsAt, later.startsAt, 'times survive a read from the sheet')
+
+// 8b. sending is over, voting goes on
+ok(edit(later, { endsAt: at(120), startsAt: at(-1), submitStartsAt: at(-90), submitEndsAt: at(-1) }), 'move times')
+dropCache()
+assert.equal(enter('voter', later).code, 'CLOSED')
+assert.equal(call('deleteMyEntry', 'other', { campaignId: later.id, entryId: sentEntry.id }).code, 'SUBMIT_CLOSED')
+ok(call('vote', 'voter', { campaignId: later.id, entryId: sentEntry.id }), 'vote after submissions closed')
+
+// 8c. an older web page that does not know the new times must not wipe them
+ok(edit(later, { endsAt: at(120) }), 'edit from an old page')
+assert.ok(seen(later).submitEndsAt, 'old page keeps the times')
+
+// 8d. the admin buttons open and close each side without touching the other
+ok(call('setAllowSubmit', 'admin', { campaignId: later.id, allowSubmit: true }), 'reopen submissions')
+assert.equal(seen(later).submitEndsAt, null)
+ok(enter('voter', later), 'submit after reopening')
+ok(call('setAllowSubmit', 'admin', { campaignId: later.id, allowSubmit: false }), 'close submissions')
+assert.equal(enter('admin', later).code, 'SUBMIT_OFF')
+assert.equal(seen(later).closed, false, 'voting still open')
+const early = make({ startsAt: at(60) })
+ok(call('setClosed', 'admin', { campaignId: early.id, closed: false }), 'open voting early')
+assert.equal(seen(early).startsAt, null); assert.equal(seen(early).endsAt, early.endsAt, 'closing time stays')
+ok(call('setClosed', 'admin', { campaignId: early.id, closed: true }), 'close voting')
+assert.equal(enter('voter', early).code, 'CLOSED', 'closing voting also stops submissions')
+ok(edit(early, { endsAt: seen(early).endsAt, title: 'x' }), 'a finished contest can still be edited')
+
+// 8e. submissions not open yet; impossible times are refused; no times = as before
+assert.equal(enter('voter', make({ submitStartsAt: at(30) })).code, 'SUBMIT_NOT_OPEN')
+for (const bad of [{ startsAt: at(180) }, { submitEndsAt: at(180) }, { submitStartsAt: at(50), submitEndsAt: at(40) }, { startsAt: 'x' }]) {
+  assert.match(edit(later, { endsAt: at(120), submitStartsAt: '', submitEndsAt: '', startsAt: '', ...bad }).code || 'saved', /BAD_/, JSON.stringify(bad))
+}
+// 8f. the web page (src/lib/phase.js) and the backend agree on every combination of times
+const times = ['', at(-10), at(10)]
+for (const startsAt of times) for (const endsAt of times) for (const submitStartsAt of times) for (const submitEndsAt of times) for (const allowSubmit of [true, false]) for (const source of ['app', 'sheet']) {
+  const c = { source, allowSubmit, startsAt, endsAt, submitStartsAt, submitEndsAt }
+  assert.deepEqual(phasesOf(c), { vote: sandbox.votePhase(c), submit: sandbox.submitPhase(c) }, JSON.stringify(c))
+}
+const plain = make({})
+const plainEntry = ok(enter('other', plain), 'submit without times').entry
+ok(call('vote', 'voter', { campaignId: plain.id, entryId: plainEntry.id }), 'vote without times')
 
 console.log('ok — questionnaire flow works on gas/Code.gs', sandbox.VER ?? '')
